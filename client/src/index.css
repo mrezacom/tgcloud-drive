@@ -1,0 +1,70 @@
+@import "tailwindcss";
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  --color-canvas: var(--bg-canvas);
+  --color-surface: var(--bg-surface);
+  --color-card: var(--bg-card);
+  --color-ink: var(--text-primary);
+  --color-muted: var(--text-muted);
+  --color-subtle: var(--border-subtle);
+  --color-accent: #6366F1;
+  --color-transfer: #38BDF8;
+
+  --font-sans: "Vazirmatn", "Inter", system-ui, -apple-system, sans-serif;
+  --font-en: "Inter", "Vazirmatn", system-ui, -apple-system, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+:root,
+html.dark {
+  --bg-canvas: #09090b;
+  --bg-surface: #111114;
+  --bg-card: #18181b;
+  --text-primary: #fafafa;
+  --text-muted: #a1a1aa;
+  --border-subtle: rgba(255, 255, 255, 0.08);
+  color-scheme: dark;
+}
+
+html.light {
+  --bg-canvas: #fafafa;
+  --bg-surface: #ffffff;
+  --bg-card: #f4f4f5;
+  --text-primary: #18181b;
+  --text-muted: #71717a;
+  --border-subtle: rgba(24, 24, 27, 0.09);
+  color-scheme: light;
+}
+
+html[lang="en"] body {
+  font-family: var(--font-en);
+}
+
+html[lang="fa"] body {
+  font-family: var(--font-sans);
+}
+
+/* Custom sleek scrollbars */
+::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(161, 161, 170, 0.25);
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(161, 161, 170, 0.45);
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}

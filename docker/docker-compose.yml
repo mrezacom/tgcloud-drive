@@ -1,0 +1,47 @@
+services:
+  tgcloud-drive:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile
+    container_name: tgcloud-drive
+    restart: unless-stopped
+    ports:
+      - "${PORT:-3000}:3000"
+    env_file:
+      - path: ../.env
+        required: false
+    environment:
+      PORT: "3000"
+
+  tgcloud-bot:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile.bot
+    container_name: tgcloud-bot
+    restart: unless-stopped
+    env_file:
+      - path: ../.env
+        required: false
+
+  # Optional automatic HTTPS reverse proxy for Linux servers with a public domain.
+  # Enable with: DOMAIN=drive.example.com docker compose -f docker/docker-compose.yml --env-file .env --profile https up -d
+  caddy:
+    image: caddy:2-alpine
+    container_name: tgcloud-caddy
+    profiles: ["https"]
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      DOMAIN: "${DOMAIN:-localhost}"
+    volumes:
+      - ./Caddyfile.example:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - tgcloud-drive
+
+volumes:
+  caddy_data:
+  caddy_config:

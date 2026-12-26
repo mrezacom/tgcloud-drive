@@ -1,0 +1,14 @@
+# Example Caddy v2 configuration for automatic HTTPS on Linux servers
+# Usage:
+#   export DOMAIN=drive.example.com
+#   docker compose -f docker/docker-compose.yml --env-file .env --profile https up -d --build
+
+{$DOMAIN:localhost} {
+	encode zstd gzip
+
+	# WebSocket bridge & API + SPA served from tgcloud-drive container
+	reverse_proxy tgcloud-drive:3000 {
+		header_up Host {host}
+		header_up X-Real-IP {remote_host}
+	}
+}

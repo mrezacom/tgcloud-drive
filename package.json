@@ -1,0 +1,27 @@
+{
+  "name": "tg-cloud-drive",
+  "version": "1.0.0",
+  "private": true,
+  "author": "Reza",
+  "license": "MIT",
+  "description": "Zero-server-intermediary personal cloud storage web app powered by Telegram MTProto in the browser",
+  "workspaces": [
+    "server",
+    "client",
+    "bot"
+  ],
+  "scripts": {
+    "dev": "concurrently -k -n server,client -c cyan,magenta \"npm run dev -w server\" \"npm run dev -w client\"",
+    "dev:bot": "npm run dev -w bot",
+    "build": "npm run build -w server && npm run build -w client && npm run build -w bot",
+    "start": "npm run start -w server",
+    "start:bot": "npm run start -w bot",
+    "typecheck": "npm run typecheck -w server && npm run typecheck -w client && npm run typecheck -w bot"
+  },
+  "devDependencies": {
+    "concurrently": "^9.1.2"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  }
+}

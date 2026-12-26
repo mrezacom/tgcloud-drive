@@ -1,0 +1,35 @@
+# Dependencies & Build Outputs
+node_modules/
+dist/
+.vite/
+.turbo/
+*.tsbuildinfo
+
+# Environment & Secrets
+.env
+.env.*
+!.env.example
+
+# Sessions, Databases & Data Artifacts
+*.session
+*.session-journal
+sessions/
+*.sqlite
+*.sqlite3
+*.db
+*.db-wal
+*.db-shm
+data/
+
+# Logs & OS Metadata
+*.log
+npm-debug.log*
+.DS_Store
+Thumbs.db
+
+# Temporary / Scratch Scripts
+*.tmp
+*.scratch.*
+scratch/
+test-*.mjs
+test-*.ts
