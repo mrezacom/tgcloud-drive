@@ -6,6 +6,10 @@ import {
   type ManifestStore,
 } from '../core/manifestStore.js';
 import type { AdminSessionState } from '../core/sessionState.js';
+import {
+  BOT_FOLDER_COLORS,
+  getFolderColorEmoji,
+} from '../core/sessionState.js';
 import { escapeHtml, fmt, formatBytes, getDict } from '../i18n/index.js';
 import { getSmartFileIcon, renderPanel } from './panelHelper.js';
 
@@ -98,13 +102,18 @@ export async function showExplorerMenu(
   } else {
     for (const item of pageItems) {
       if (item.kind === 'folder') {
-        lines.push(`📁 <b>${escapeHtml(item.node.name)}</b>`);
+        const icon = getFolderColorEmoji(item.node.color);
+        lines.push(`${icon} <b>${escapeHtml(item.node.name)}</b>`);
       } else {
         const icon = getSmartFileIcon(item.node);
         const sizeLabel = formatBytes(item.node.size, session.lang);
         const star = item.node.starred ? ' ⭐' : '';
+        const tagsStr =
+          item.node.tags && item.node.tags.length > 0
+            ? ` <code>#${item.node.tags.slice(0, 2).join(' #')}</code>`
+            : '';
         lines.push(
-          `${icon} ${escapeHtml(item.node.name)} — <code>${sizeLabel}</code>${star}`
+          `${icon} ${escapeHtml(item.node.name)} — <code>${sizeLabel}</code>${star}${tagsStr}`
         );
       }
     }
@@ -114,12 +123,13 @@ export async function showExplorerMenu(
 
   for (const item of pageItems) {
     if (item.kind === 'folder') {
+      const folderIcon = getFolderColorEmoji(item.node.color);
       if (session.viewMode === 'trash') {
-        kb.text(`📁 ${item.node.name} (♻️)`, `f:rest:${item.node.id}`)
+        kb.text(`${folderIcon} ${item.node.name} (♻️)`, `f:rest:${item.node.id}`)
           .text('🔥', `f:del:${item.node.id}`)
           .row();
       } else {
-        kb.text(`📁 ${item.node.name}`, `e:dir:${item.node.id}`).row();
+        kb.text(`${folderIcon} ${item.node.name}`, `e:dir:${item.node.id}`).row();
       }
     } else {
       const icon = getSmartFileIcon(item.node);
@@ -151,6 +161,8 @@ export async function showExplorerMenu(
 
     if (currentFolder) {
       kb.text(dict.explorer.btnFolderRename, 'e:rn_cur')
+        .text(dict.explorer.btnFolderColor, 'e:col')
+        .row()
         .text(dict.explorer.btnFolderMove, 'e:mv_cur')
         .text(dict.explorer.btnFolderTrash, 'e:tr_cur')
         .row();
@@ -162,4 +174,31 @@ export async function showExplorerMenu(
   kb.text(dict.explorer.btnHome, 'm:home');
 
   await renderPanel(ctx, session, lines.join('\n'), kb, forceNewMessage);
+}
+
+export async function showFolderColorMenu(
+  ctx: Context,
+  session: AdminSessionState,
+  store: ManifestStore,
+  folderId: string
+): Promise<void> {
+  const dict = getDict(session.lang);
+  const manifest = await store.getManifest();
+  const folder = manifest.folders.find((f) => f.id === folderId && !f.trashed);
+  if (!folder) {
+    await showExplorerMenu(ctx, session, store);
+    return;
+  }
+
+  const text = fmt(dict.explorer.colorTitle, { name: escapeHtml(folder.name) });
+  const kb = new InlineKeyboard();
+
+  BOT_FOLDER_COLORS.forEach((c, idx) => {
+    const label = `${c.emoji} ${session.lang === 'fa' ? c.labelFa : c.labelEn}`;
+    kb.text(label, `col:${c.id}`);
+    if (idx % 2 === 1) kb.row();
+  });
+
+  kb.row().text(dict.move.btnCancel, `e:dir:${folder.id}`);
+  await renderPanel(ctx, session, text, kb);
 }

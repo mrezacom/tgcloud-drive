@@ -4,11 +4,32 @@ import { InputFile, type Api } from 'grammy';
 import { v4 as uuidv4 } from 'uuid';
 import type { BotEnv } from '../env.js';
 
-// Exact schema parity with client/src/types/drive.ts
+export type FolderColorId =
+  | 'indigo'
+  | 'sky'
+  | 'emerald'
+  | 'amber'
+  | 'rose'
+  | 'violet'
+  | 'cyan'
+  | 'slate';
+
+export interface FileVersion {
+  versionId: string;
+  messageId: number;
+  chatId: string;
+  size: number;
+  sha256?: string;
+  createdAt: number;
+  note?: string;
+}
+
+// Exact schema parity with client/src/types/drive.ts (v1 + v2)
 export interface FolderNode {
   id: string;
   name: string;
   parentId: string | null;
+  color?: FolderColorId | string;
   createdAt: number;
   updatedAt: number;
   trashed: boolean;
@@ -24,6 +45,8 @@ export interface FileNode {
   chatId: string;
   dcId?: number;
   sha256?: string;
+  tags?: string[];
+  versions?: FileVersion[];
   isEncrypted: boolean;
   encryptionSalt?: string;
   encryptionIv?: string;
@@ -33,27 +56,88 @@ export interface FileNode {
   updatedAt: number;
 }
 
+export type AutoSortMatchGroup =
+  | 'images'
+  | 'videos'
+  | 'audio'
+  | 'documents'
+  | 'archives'
+  | 'encrypted'
+  | 'any';
+
+export interface AutoSortRule {
+  id: string;
+  name: string;
+  matchGroup: AutoSortMatchGroup;
+  minSizeBytes?: number;
+  maxSizeBytes?: number;
+  targetFolderId: string | null;
+  targetFolderName?: string;
+  autoCreateFolder?: boolean;
+  enabled: boolean;
+}
+
+export interface DigestSettings {
+  enabled: boolean;
+  interval: 'weekly' | 'monthly';
+  lastSentAt: number | null;
+}
+
 export interface VaultManifest {
-  version: 1;
+  version: 1 | 2;
   updatedAt: number;
   folders: FolderNode[];
   files: FileNode[];
+  autoSortRules?: AutoSortRule[];
+  digestSettings?: DigestSettings;
 }
 
 export const MANIFEST_FILENAME = 'tgcloud_manifest.json';
-const MANIFEST_CAPTION_PREFIX = '#tgcloud_manifest_v1';
+const MANIFEST_CAPTION_PREFIX = '#tgcloud_manifest_v2';
+
+export function normalizeManifest(raw: Partial<VaultManifest>): VaultManifest {
+  const defaultDigest: DigestSettings = {
+    enabled: false,
+    interval: 'weekly',
+    lastSentAt: null,
+  };
+
+  return {
+    version: 2,
+    updatedAt: typeof raw.updatedAt === 'number' ? raw.updatedAt : Date.now(),
+    folders: Array.isArray(raw.folders)
+      ? raw.folders.map((f) => ({ ...f }))
+      : [],
+    files: Array.isArray(raw.files)
+      ? raw.files.map((f) => ({
+          ...f,
+          tags: Array.isArray(f.tags) ? [...f.tags] : [],
+          versions: Array.isArray(f.versions) ? f.versions.map((v) => ({ ...v })) : [],
+        }))
+      : [],
+    autoSortRules: Array.isArray(raw.autoSortRules)
+      ? raw.autoSortRules.map((r) => ({ ...r }))
+      : [],
+    digestSettings:
+      raw.digestSettings && typeof raw.digestSettings === 'object'
+        ? {
+            enabled: Boolean(raw.digestSettings.enabled),
+            interval: raw.digestSettings.interval === 'monthly' ? 'monthly' : 'weekly',
+            lastSentAt:
+              typeof raw.digestSettings.lastSentAt === 'number'
+                ? raw.digestSettings.lastSentAt
+                : null,
+          }
+        : defaultDigest,
+  };
+}
 
 export class ManifestStore {
   private readonly api: Api;
   private readonly env: BotEnv;
   private readonly agent: http.Agent | undefined;
 
-  private cachedManifest: VaultManifest = {
-    version: 1,
-    updatedAt: 0,
-    folders: [],
-    files: [],
-  };
+  private cachedManifest: VaultManifest = normalizeManifest({});
   private pinnedManifestMessageId: number | null = null;
   private lastSyncedAt = 0;
   private lastRemoteCheckAt = 0;
@@ -158,16 +242,11 @@ export class ManifestStore {
       const parsed = JSON.parse(rawJson) as Partial<VaultManifest>;
       if (
         parsed &&
-        parsed.version === 1 &&
+        (parsed.version === 1 || parsed.version === 2) &&
         Array.isArray(parsed.folders) &&
         Array.isArray(parsed.files)
       ) {
-        this.cachedManifest = {
-          version: 1,
-          updatedAt: typeof parsed.updatedAt === 'number' ? parsed.updatedAt : Date.now(),
-          folders: parsed.folders,
-          files: parsed.files,
-        };
+        this.cachedManifest = normalizeManifest(parsed);
         this.pinnedManifestMessageId = pinned.message_id;
         this.lastSyncedAt = Date.now();
         this.lastRemoteCheckAt = Date.now();
@@ -186,8 +265,12 @@ export class ManifestStore {
     const chatId = this.getVaultChannelId();
     const previousMsgId = this.pinnedManifestMessageId;
 
-    const jsonBuffer = Buffer.from(JSON.stringify(next), 'utf8');
-    const caption = `${MANIFEST_CAPTION_PREFIX} | files=${next.files.length} | updated=${next.updatedAt}`;
+    const normalized: VaultManifest = {
+      ...next,
+      version: 2,
+    };
+    const jsonBuffer = Buffer.from(JSON.stringify(normalized), 'utf8');
+    const caption = `${MANIFEST_CAPTION_PREFIX} | files=${normalized.files.length} | updated=${normalized.updatedAt}`;
 
     const sent = await this.api.sendDocument(
       chatId,
@@ -218,7 +301,7 @@ export class ManifestStore {
       }
     }
 
-    this.cachedManifest = next;
+    this.cachedManifest = normalized;
     this.pinnedManifestMessageId = sent.message_id;
     this.lastSyncedAt = Date.now();
     this.lastRemoteCheckAt = Date.now();
@@ -248,7 +331,8 @@ export class ManifestStore {
     return this.withLock(async () => {
       await this.pullLatestUnlocked();
       const next: VaultManifest = {
-        version: 1,
+        ...this.cachedManifest,
+        version: 2,
         updatedAt: Date.now(),
         folders: [...this.cachedManifest.folders],
         files: [...this.cachedManifest.files],
@@ -259,23 +343,17 @@ export class ManifestStore {
   }
 
   private async mutate(
-    mutator: (folders: FolderNode[], files: FileNode[]) => {
-      folders: FolderNode[];
-      files: FileNode[];
-    }
+    mutator: (manifest: VaultManifest) => VaultManifest
   ): Promise<VaultManifest> {
     return this.withLock(async () => {
       // Pull latest pinned manifest if changed externally (e.g., from Web App)
       const latest = await this.pullLatestUnlocked();
-      const updated = mutator(
-        latest.folders.map((f) => ({ ...f })),
-        latest.files.map((f) => ({ ...f }))
-      );
+      const cloned = normalizeManifest(latest);
+      const updated = mutator(cloned);
       const next: VaultManifest = {
-        version: 1,
+        ...updated,
+        version: 2,
         updatedAt: Date.now(),
-        folders: updated.folders,
-        files: updated.files,
       };
       await this.pushManifestUnlocked(next);
       return next;
@@ -288,6 +366,7 @@ export class ManifestStore {
     size: number;
     mimeType: string;
     messageId: number;
+    tags?: string[];
   }): Promise<FileNode> {
     const now = Date.now();
     const newFile: FileNode = {
@@ -298,6 +377,8 @@ export class ManifestStore {
       mimeType: params.mimeType,
       messageId: params.messageId,
       chatId: this.getVaultChannelId(),
+      tags: params.tags ?? [],
+      versions: [],
       isEncrypted: false,
       starred: false,
       trashed: false,
@@ -305,9 +386,9 @@ export class ManifestStore {
       updatedAt: now,
     };
 
-    await this.mutate((folders, files) => ({
-      folders,
-      files: [newFile, ...files],
+    await this.mutate((m) => ({
+      ...m,
+      files: [newFile, ...m.files],
     }));
 
     return newFile;
@@ -315,7 +396,8 @@ export class ManifestStore {
 
   public async createFolder(
     name: string,
-    parentId: string | null
+    parentId: string | null,
+    color?: FolderColorId
   ): Promise<FolderNode> {
     const trimmed = name.trim() || 'Untitled Folder';
     const now = Date.now();
@@ -323,17 +405,136 @@ export class ManifestStore {
       id: uuidv4(),
       name: trimmed,
       parentId,
+      color,
       createdAt: now,
       updatedAt: now,
       trashed: false,
     };
 
-    await this.mutate((folders, files) => ({
-      folders: [...folders, folder],
-      files,
+    await this.mutate((m) => ({
+      ...m,
+      folders: [...m.folders, folder],
     }));
 
     return folder;
+  }
+
+  public async setFolderColor(folderId: string, color: FolderColorId): Promise<boolean> {
+    const now = Date.now();
+    let found = false;
+    await this.mutate((m) => ({
+      ...m,
+      folders: m.folders.map((f) => {
+        if (f.id === folderId) {
+          found = true;
+          return { ...f, color, updatedAt: now };
+        }
+        return f;
+      }),
+    }));
+    return found;
+  }
+
+  public async setFileTags(fileId: string, rawTags: string[]): Promise<string[]> {
+    const normalizedTags = Array.from(
+      new Set(
+        rawTags
+          .map((t) => t.trim().replace(/^#+/, ''))
+          .filter(Boolean)
+      )
+    );
+    const now = Date.now();
+    await this.mutate((m) => ({
+      ...m,
+      files: m.files.map((f) =>
+        f.id === fileId ? { ...f, tags: normalizedTags, updatedAt: now } : f
+      ),
+    }));
+    return normalizedTags;
+  }
+
+  public async setFileStarred(fileId: string, starred: boolean): Promise<boolean> {
+    const now = Date.now();
+    let found = false;
+    await this.mutate((m) => ({
+      ...m,
+      files: m.files.map((f) => {
+        if (f.id === fileId) {
+          found = true;
+          return { ...f, starred, updatedAt: now };
+        }
+        return f;
+      }),
+    }));
+    return found;
+  }
+
+  public async restoreFileVersion(
+    fileId: string,
+    versionId: string
+  ): Promise<FileNode | null> {
+    const now = Date.now();
+    let updatedNode: FileNode | null = null;
+
+    await this.mutate((m) => ({
+      ...m,
+      files: m.files.map((f) => {
+        if (f.id !== fileId) return f;
+        const versions = f.versions ?? [];
+        const target = versions.find((v) => v.versionId === versionId);
+        if (!target) return f;
+
+        const archivedCurrent: FileVersion = {
+          versionId: uuidv4(),
+          messageId: f.messageId,
+          chatId: f.chatId,
+          size: f.size,
+          sha256: f.sha256,
+          createdAt: f.updatedAt,
+          note: 'Archived before restore',
+        };
+
+        updatedNode = {
+          ...f,
+          messageId: target.messageId,
+          chatId: target.chatId,
+          size: target.size,
+          sha256: target.sha256,
+          versions: [
+            archivedCurrent,
+            ...versions.filter((v) => v.versionId !== versionId),
+          ],
+          updatedAt: now,
+        };
+        return updatedNode;
+      }),
+    }));
+
+    return updatedNode;
+  }
+
+  public async setDigestSettings(
+    patch: Partial<DigestSettings>
+  ): Promise<DigestSettings> {
+    let nextSettings: DigestSettings = {
+      enabled: false,
+      interval: 'weekly',
+      lastSentAt: null,
+    };
+
+    await this.mutate((m) => {
+      const current = m.digestSettings ?? nextSettings;
+      nextSettings = {
+        ...current,
+        ...patch,
+      };
+      return {
+        ...m,
+        digestSettings: nextSettings,
+      };
+    });
+
+    return nextSettings;
   }
 
   public async renameNode(nodeId: string, newName: string): Promise<boolean> {
@@ -342,15 +543,16 @@ export class ManifestStore {
     const now = Date.now();
     let found = false;
 
-    await this.mutate((folders, files) => ({
-      folders: folders.map((f) => {
+    await this.mutate((m) => ({
+      ...m,
+      folders: m.folders.map((f) => {
         if (f.id === nodeId) {
           found = true;
           return { ...f, name: trimmed, updatedAt: now };
         }
         return f;
       }),
-      files: files.map((f) => {
+      files: m.files.map((f) => {
         if (f.id === nodeId) {
           found = true;
           return { ...f, name: trimmed, updatedAt: now };
@@ -367,17 +569,18 @@ export class ManifestStore {
     targetFolderId: string | null
   ): Promise<void> {
     const now = Date.now();
-    await this.mutate((folders, files) => {
-      if (targetFolderId && isDescendantOrSelf(folders, targetFolderId, nodeId)) {
-        return { folders, files };
+    await this.mutate((m) => {
+      if (targetFolderId && isDescendantOrSelf(m.folders, targetFolderId, nodeId)) {
+        return m;
       }
       return {
-        folders: folders.map((f) =>
+        ...m,
+        folders: m.folders.map((f) =>
           f.id === nodeId && f.id !== targetFolderId
             ? { ...f, parentId: targetFolderId, updatedAt: now }
             : f
         ),
-        files: files.map((f) =>
+        files: m.files.map((f) =>
           f.id === nodeId ? { ...f, folderId: targetFolderId, updatedAt: now } : f
         ),
       };
@@ -388,9 +591,9 @@ export class ManifestStore {
     const now = Date.now();
     let nextStar: boolean | null = null;
 
-    await this.mutate((folders, files) => ({
-      folders,
-      files: files.map((f) => {
+    await this.mutate((m) => ({
+      ...m,
+      files: m.files.map((f) => {
         if (f.id === fileId) {
           nextStar = !f.starred;
           return { ...f, starred: nextStar, updatedAt: now };
@@ -406,13 +609,14 @@ export class ManifestStore {
     const now = Date.now();
     const rootSet = new Set([nodeId]);
 
-    await this.mutate((folders, files) => {
-      const folderIdsToTrash = collectDescendantFolderIds(folders, rootSet);
+    await this.mutate((m) => {
+      const folderIdsToTrash = collectDescendantFolderIds(m.folders, rootSet);
       return {
-        folders: folders.map((f) =>
+        ...m,
+        folders: m.folders.map((f) =>
           folderIdsToTrash.has(f.id) ? { ...f, trashed: true, updatedAt: now } : f
         ),
-        files: files.map((f) =>
+        files: m.files.map((f) =>
           f.id === nodeId || (f.folderId && folderIdsToTrash.has(f.folderId))
             ? { ...f, trashed: true, updatedAt: now }
             : f
@@ -425,16 +629,17 @@ export class ManifestStore {
     const now = Date.now();
     const rootSet = new Set([nodeId]);
 
-    await this.mutate((folders, files) => {
-      const folderIdsToRestore = collectDescendantFolderIds(folders, rootSet);
+    await this.mutate((m) => {
+      const folderIdsToRestore = collectDescendantFolderIds(m.folders, rootSet);
       const trashedFolderIds = new Set(
-        folders
+        m.folders
           .filter((f) => f.trashed && !folderIdsToRestore.has(f.id))
           .map((f) => f.id)
       );
 
       return {
-        folders: folders.map((f) => {
+        ...m,
+        folders: m.folders.map((f) => {
           if (!folderIdsToRestore.has(f.id)) return f;
           const parentTrashed = f.parentId && trashedFolderIds.has(f.parentId);
           return {
@@ -444,7 +649,7 @@ export class ManifestStore {
             updatedAt: now,
           };
         }),
-        files: files.map((f) => {
+        files: m.files.map((f) => {
           const match =
             f.id === nodeId || (f.folderId && folderIdsToRestore.has(f.folderId));
           if (!match) return f;
@@ -464,21 +669,25 @@ export class ManifestStore {
     const chatId = this.getVaultChannelId();
     const toDeleteMessageIds: number[] = [];
 
-    await this.mutate((folders, files) => {
+    await this.mutate((m) => {
       const folderIdsToDelete = collectDescendantFolderIds(
-        folders,
+        m.folders,
         new Set([nodeId])
       );
-      const filesToDelete = files.filter(
+      const filesToDelete = m.files.filter(
         (f) => f.id === nodeId || (f.folderId && folderIdsToDelete.has(f.folderId))
       );
       for (const f of filesToDelete) {
         toDeleteMessageIds.push(f.messageId);
+        for (const v of f.versions ?? []) {
+          toDeleteMessageIds.push(v.messageId);
+        }
       }
       const deletedSet = new Set(filesToDelete.map((f) => f.id));
       return {
-        folders: folders.filter((f) => !folderIdsToDelete.has(f.id)),
-        files: files.filter((f) => !deletedSet.has(f.id)),
+        ...m,
+        folders: m.folders.filter((f) => !folderIdsToDelete.has(f.id)),
+        files: m.files.filter((f) => !deletedSet.has(f.id)),
       };
     });
 
@@ -495,18 +704,22 @@ export class ManifestStore {
     const chatId = this.getVaultChannelId();
     const toDeleteMessageIds: number[] = [];
 
-    await this.mutate((folders, files) => {
-      const trashedFolders = new Set(folders.filter((f) => f.trashed).map((f) => f.id));
-      const trashedFiles = files.filter(
+    await this.mutate((m) => {
+      const trashedFolders = new Set(m.folders.filter((f) => f.trashed).map((f) => f.id));
+      const trashedFiles = m.files.filter(
         (f) => f.trashed || (f.folderId && trashedFolders.has(f.folderId))
       );
       for (const f of trashedFiles) {
         toDeleteMessageIds.push(f.messageId);
+        for (const v of f.versions ?? []) {
+          toDeleteMessageIds.push(v.messageId);
+        }
       }
       const trashedFileIds = new Set(trashedFiles.map((f) => f.id));
       return {
-        folders: folders.filter((f) => !trashedFolders.has(f.id)),
-        files: files.filter((f) => !trashedFileIds.has(f.id)),
+        ...m,
+        folders: m.folders.filter((f) => !trashedFolders.has(f.id)),
+        files: m.files.filter((f) => !trashedFileIds.has(f.id)),
       };
     });
 
@@ -582,13 +795,20 @@ export function getStorageStats(manifest: VaultManifest): {
   activeFilesCount: number;
   activeFoldersCount: number;
   totalBytes: number;
+  trashedFilesCount: number;
+  trashedFoldersCount: number;
+  trashedBytes: number;
 } {
   const activeFiles = manifest.files.filter((f) => !f.trashed);
   const activeFolders = manifest.folders.filter((f) => !f.trashed);
-  const totalBytes = activeFiles.reduce((sum, f) => sum + f.size, 0);
+  const trashedFiles = manifest.files.filter((f) => f.trashed);
+  const trashedFolders = manifest.folders.filter((f) => f.trashed);
   return {
     activeFilesCount: activeFiles.length,
     activeFoldersCount: activeFolders.length,
-    totalBytes,
+    totalBytes: activeFiles.reduce((sum, f) => sum + f.size, 0),
+    trashedFilesCount: trashedFiles.length,
+    trashedFoldersCount: trashedFolders.length,
+    trashedBytes: trashedFiles.reduce((sum, f) => sum + f.size, 0),
   };
 }

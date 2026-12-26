@@ -33,11 +33,19 @@ export async function showFileDetailMenu(
     dict.explorer.rootName
   );
 
+  const tagsFormatted =
+    file.tags && file.tags.length > 0
+      ? escapeHtml(file.tags.map((t) => `#${t}`).join(' '))
+      : dict.file.tagsNone;
+  const versionCount = file.versions?.length ?? 0;
+
   const lines = [
     `${icon} ${fmt(dict.file.title, { name: escapeHtml(file.name) })}`,
     '',
     fmt(dict.file.size, { size: formatBytes(file.size, session.lang) }),
     fmt(dict.file.mime, { mime: escapeHtml(file.mimeType || 'application/octet-stream') }),
+    fmt(dict.file.tags, { tags: tagsFormatted }),
+    fmt(dict.file.versions, { count: versionCount }),
     fmt(dict.file.path, { path: escapeHtml(pathStr) }),
     fmt(dict.file.date, { date: formatTimestamp(file.createdAt, session.lang) }),
   ];
@@ -53,6 +61,9 @@ export async function showFileDetailMenu(
     kb.text(dict.file.btnRename, `f:rn:${file.id}`)
       .text(dict.file.btnMove, `f:mv:${file.id}`)
       .row();
+    kb.text(dict.file.btnTags, `f:tag:${file.id}`)
+      .text(fmt(dict.file.btnVersions, { count: versionCount }), `f:ver:${file.id}`)
+      .row();
     kb.text(file.starred ? dict.file.btnUnstar : dict.file.btnStar, `f:star:${file.id}`)
       .text(dict.file.btnTrash, `f:trash:${file.id}`)
       .row();
@@ -66,6 +77,58 @@ export async function showFileDetailMenu(
     .text(dict.explorer.btnHome, 'm:home');
 
   await renderPanel(ctx, session, lines.join('\n'), kb, forceNewMessage);
+}
+
+export async function showFileVersionsMenu(
+  ctx: Context,
+  session: AdminSessionState,
+  store: ManifestStore,
+  fileId: string
+): Promise<void> {
+  const dict = getDict(session.lang);
+  const manifest = await store.getManifest();
+  const file = manifest.files.find((f) => f.id === fileId);
+
+  if (!file) {
+    const kb = new InlineKeyboard().text(dict.explorer.btnHome, 'm:home');
+    await renderPanel(ctx, session, dict.file.notFound, kb);
+    return;
+  }
+
+  session.activeVersionFileId = file.id;
+  const versions = file.versions ?? [];
+
+  const lines = [
+    fmt(dict.file.versionsTitle, { name: escapeHtml(file.name) }),
+    '',
+  ];
+
+  const kb = new InlineKeyboard();
+  if (versions.length === 0) {
+    lines.push(dict.file.versionsEmpty);
+  } else {
+    versions.slice(0, 10).forEach((v, idx) => {
+      const sizeStr = formatBytes(v.size, session.lang);
+      const dateStr = formatTimestamp(v.createdAt, session.lang);
+      lines.push(
+        `v${versions.length - idx} · <code>${sizeStr}</code> · ${dateStr}`
+      );
+      kb.text(
+        fmt(dict.file.versionDownload, { num: versions.length - idx, size: sizeStr }),
+        `f:vdl:${idx}`
+      )
+        .text(
+          fmt(dict.file.versionRestore, { num: versions.length - idx }),
+          `f:vrs:${idx}`
+        )
+        .row();
+    });
+  }
+
+  kb.text(dict.file.btnBackFile, `f:view:${file.id}`)
+    .text(dict.explorer.btnHome, 'm:home');
+
+  await renderPanel(ctx, session, lines.join('\n'), kb);
 }
 
 export async function showMovePickerMenu(

@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Check, Folder, Lock, MoreVertical, Star } from 'lucide-react';
 import { useI18n } from '../../i18n';
 import type { FileNode, FolderNode, SortConfig, SortField } from '../../types/drive';
-import { formatBytes, formatDate } from '../../utils/format';
+import { formatBytes, formatDate, getFolderColorStyle } from '../../utils/format';
 import { FileCategoryIcon } from './FileGrid';
 
 interface FileListProps {
@@ -17,6 +17,7 @@ interface FileListProps {
   onClearSelection: () => void;
   onOpenFolder: (folder: FolderNode) => void;
   onOpenFile: (file: FileNode) => void;
+  onTagClick: (tag: string) => void;
   onToggleStar: (file: FileNode) => void;
   onContextMenu: (
     e: React.MouseEvent,
@@ -37,6 +38,7 @@ export function FileList({
   onClearSelection,
   onOpenFolder,
   onOpenFile,
+  onTagClick,
   onToggleStar,
   onContextMenu,
   onDropMoveToFolder,
@@ -148,6 +150,7 @@ export function FileList({
             {folders.map((folder) => {
               const isSelected = selectedSet.has(folder.id);
               const isDropTarget = dragOverFolderId === folder.id;
+              const colorStyle = getFolderColorStyle(folder.color);
 
               return (
                 <tr
@@ -207,7 +210,9 @@ export function FileList({
                   </td>
                   <td className="px-3 py-2.5">
                     <div className="flex items-center gap-2.5">
-                      <Folder className="h-4 w-4 shrink-0 fill-accent/20 text-accent" />
+                      <Folder
+                        className={`h-4 w-4 shrink-0 ${colorStyle.fillClass} ${colorStyle.textClass}`}
+                      />
                       <span className="truncate font-medium text-ink">
                         {folder.name}
                       </span>
@@ -278,6 +283,11 @@ export function FileList({
                       <span className="truncate font-medium text-ink">
                         {file.name}
                       </span>
+                      {(file.versions?.length ?? 0) > 0 && (
+                        <span className="rounded bg-card px-1.5 py-0.5 font-mono text-[10px] text-sky-400">
+                          v{(file.versions?.length ?? 0) + 1}
+                        </span>
+                      )}
                       {file.isEncrypted && (
                         <span
                           title={t('drive.encrypted')}
@@ -286,6 +296,19 @@ export function FileList({
                           <Lock className="h-2.5 w-2.5" />
                         </span>
                       )}
+                      {(file.tags ?? []).slice(0, 2).map((tag) => (
+                        <button
+                          key={tag}
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onTagClick(tag);
+                          }}
+                          className="hidden rounded-full bg-accent/15 px-1.5 py-0.5 text-[10px] text-accent hover:bg-accent/25 sm:inline-block"
+                        >
+                          #{tag}
+                        </button>
+                      ))}
                     </div>
                   </td>
                   <td className="hidden px-3 py-2.5 font-mono text-xs text-muted tabular-nums sm:table-cell">

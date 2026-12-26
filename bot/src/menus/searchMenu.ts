@@ -38,7 +38,12 @@ export async function showSearchResults(
     .slice(0, 8);
 
   const matchingFiles = manifest.files
-    .filter((f) => !f.trashed && f.name.toLowerCase().includes(q))
+    .filter(
+      (f) =>
+        !f.trashed &&
+        (f.name.toLowerCase().includes(q) ||
+          (f.tags ?? []).some((tag) => tag.toLowerCase().includes(q)))
+    )
     .sort((a, b) => b.updatedAt - a.updatedAt)
     .slice(0, 12);
 

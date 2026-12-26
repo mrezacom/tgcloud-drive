@@ -18,6 +18,13 @@ export async function showSettingsMenu(
     dict.explorer.rootName
   );
 
+  const digestCfg = manifest.digestSettings;
+  const intervalLabel =
+    digestCfg?.interval === 'monthly'
+      ? dict.settings.digestMonthly
+      : dict.settings.digestWeekly;
+  const digestStatus = digestCfg?.enabled ? intervalLabel : dict.settings.digestOff;
+
   const lines = [
     dict.settings.title,
     '',
@@ -27,6 +34,9 @@ export async function showSettingsMenu(
     }),
     fmt(dict.settings.quickFolderLine, {
       path: escapeHtml(quickTargetPath),
+    }),
+    fmt(dict.settings.digestLine, {
+      status: digestStatus,
     }),
     fmt(dict.settings.vaultLine, {
       vault: escapeHtml(store.getVaultChannelId()),
@@ -46,7 +56,13 @@ export async function showSettingsMenu(
     .text(dict.settings.btnSetQuickCurrent, 'set:qu_cur')
     .text(dict.settings.btnSetQuickRoot, 'set:qu_root')
     .row()
+    .text(dict.settings.btnDigestToggle, 'set:dig_t')
+    .text(fmt(dict.settings.btnDigestInterval, { interval: intervalLabel }), 'set:dig_i')
+    .row()
+    .text(dict.settings.btnSendDigestNow, 'set:dig_n')
     .text(dict.settings.btnForceSync, 'set:push')
+    .row()
+    .text(dict.settings.btnApplyBranding, 'set:brand')
     .text(dict.settings.btnCheckVault, 'set:check')
     .row()
     .text(dict.explorer.btnHome, 'm:home');

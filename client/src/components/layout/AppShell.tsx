@@ -13,27 +13,44 @@ import {
   deleteNodesPermanently,
   emptyTrashPermanently,
   moveNodes,
+  pullManifestIfRemoteChanged,
   renameNode,
   restoreNodes,
+  setFileTags,
+  setFolderColor,
   toggleStarFiles,
   trashNodes,
 } from '../../core/db/manifestSync';
 import { enqueueFileDownload } from '../../core/telegram/downloader';
-import { enqueueDroppedDataTransfer } from '../../core/telegram/uploader';
+import { sendFileToBotHandoff } from '../../core/telegram/miniApp';
+import {
+  enqueueDroppedDataTransfer,
+  enqueueNewFileVersion,
+} from '../../core/telegram/uploader';
 import { useI18n } from '../../i18n';
 import { useAuthStore } from '../../store/useAuthStore';
-import { useDriveStore } from '../../store/useDriveStore';
-import type { FileNode, FolderNode } from '../../types/drive';
+import {
+  hasActiveSearchFilters,
+  useDriveStore,
+} from '../../store/useDriveStore';
+import { useSettingsStore } from '../../store/useSettingsStore';
+import type { FileNode, FolderColorId, FolderNode } from '../../types/drive';
 import {
   matchesQuickFilter,
+  matchesSearchFilters,
   sortFiles,
   sortFolders,
 } from '../../utils/format';
 import { ContextMenu, type ContextMenuState, type ContextMenuTarget } from '../drive/ContextMenu';
 import { DropzoneOverlay } from '../drive/DropzoneOverlay';
+import {
+  DuplicateScannerModal,
+  PreUploadDuplicateModal,
+} from '../drive/DuplicateModal';
 import { FileGrid } from '../drive/FileGrid';
 import { FileInfoDrawer } from '../drive/FileInfoDrawer';
 import { FileList } from '../drive/FileList';
+import { FilterBar } from '../drive/FilterBar';
 import { FolderModal, type FolderModalState } from '../drive/FolderModal';
 import { PreviewModal } from '../preview/PreviewModal';
 import { SettingsModal } from '../settings/SettingsModal';
@@ -76,7 +93,35 @@ export function AppShell() {
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
   const [folderModal, setFolderModal] = useState<FolderModalState>(null);
 
+  const filters = useDriveStore((s) => s.filters);
+  const setFilters = useDriveStore((s) => s.setFilters);
+  const setFilterBarOpen = useDriveStore((s) => s.setFilterBarOpen);
+  const botUsername = useSettingsStore((s) => s.botUsername);
+  const filtersActive = hasActiveSearchFilters(filters);
+
+  const [versionUploadTarget, setVersionUploadTarget] = useState<FileNode | null>(null);
+  const [botToast, setBotToast] = useState<string | null>(null);
+  const versionInputRef = useRef<HTMLInputElement | null>(null);
+
   const visibleFolders = useMemo(() => {
+    if (filtersActive) {
+      const hasFileOnlyFacets =
+        filters.types.length > 0 ||
+        filters.tags.length > 0 ||
+        Boolean(filters.minMB) ||
+        Boolean(filters.maxMB) ||
+        Boolean(filters.dateFrom) ||
+        Boolean(filters.dateTo);
+      if (hasFileOnlyFacets) return [];
+      const q = filters.query.trim().toLowerCase();
+      if (!q) return [];
+      return sortFolders(
+        folders.filter(
+          (f) => !f.trashed && f.name.toLowerCase().includes(q)
+        ),
+        sort
+      );
+    }
     if (quickFilter === 'trash') {
       return sortFolders(folders.filter((f) => f.trashed), sort);
     }
@@ -87,9 +132,19 @@ export function AppShell() {
       folders.filter((f) => !f.trashed && f.parentId === currentFolderId),
       sort
     );
-  }, [folders, quickFilter, currentFolderId, sort]);
+  }, [folders, quickFilter, currentFolderId, sort, filtersActive, filters]);
 
   const visibleFiles = useMemo(() => {
+    if (filtersActive) {
+      const base =
+        quickFilter === 'all'
+          ? files.filter((f) => !f.trashed)
+          : files.filter((f) => matchesQuickFilter(f, quickFilter));
+      return sortFiles(
+        base.filter((f) => matchesSearchFilters(f, filters)),
+        sort
+      );
+    }
     if (quickFilter === 'all') {
       return sortFiles(
         files.filter((f) => !f.trashed && f.folderId === currentFolderId),
@@ -100,7 +155,7 @@ export function AppShell() {
       files.filter((f) => matchesQuickFilter(f, quickFilter)),
       sort
     );
-  }, [files, quickFilter, currentFolderId, sort]);
+  }, [files, quickFilter, currentFolderId, sort, filtersActive, filters]);
 
   const orderedVisibleIds = useMemo(
     () => [...visibleFolders.map((f) => f.id), ...visibleFiles.map((f) => f.id)],
@@ -145,6 +200,8 @@ export function AppShell() {
       mode: 'rename',
       id: target.node.id,
       currentName: target.node.name,
+      currentColor: target.kind === 'folder' ? target.node.color : undefined,
+      isFolder: target.kind === 'folder',
     });
   }, []);
 
@@ -201,10 +258,13 @@ export function AppShell() {
           folders.find((x) => x.id === targetId) ??
           files.find((x) => x.id === targetId);
         if (f) {
+          const isFld = folders.some((x) => x.id === f.id);
           setFolderModal({
             mode: 'rename',
             id: f.id,
             currentName: f.name,
+            currentColor: isFld ? (f as FolderNode).color : undefined,
+            isFolder: isFld,
           });
         }
         return;
@@ -237,6 +297,26 @@ export function AppShell() {
     files,
     openPreview,
   ]);
+
+  // Automatic background & focus sync with changes made in Bot / other clients
+  useEffect(() => {
+    const checkRemote = () => {
+      void pullManifestIfRemoteChanged();
+    };
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        checkRemote();
+      }
+    };
+    window.addEventListener('focus', checkRemote);
+    document.addEventListener('visibilitychange', onVisibility);
+    const interval = window.setInterval(checkRemote, 15_000);
+    return () => {
+      window.removeEventListener('focus', checkRemote);
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.clearInterval(interval);
+    };
+  }, []);
 
   // Full-window OS drag-and-drop handlers
   const handleWindowDragEnter = (e: React.DragEvent) => {
@@ -329,6 +409,12 @@ export function AppShell() {
           onClick={() => clearSelection()}
           className="relative z-0 flex-1 overflow-y-auto p-4 sm:p-6"
         >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="-mx-4 -mt-4 mb-4 sm:-mx-6 sm:-mt-6 sm:mb-6"
+          >
+            <FilterBar matchCount={visibleFiles.length} />
+          </div>
           {isEmpty ? (
             <div className="flex h-full min-h-[55vh] flex-col items-center justify-center text-center">
               <div className="mb-4 flex h-16 w-16 items-center justify-center rounded-2xl border border-subtle bg-surface text-accent shadow-sm">
@@ -350,6 +436,10 @@ export function AppShell() {
               onToggleCheckbox={(id) => toggleSelect(id)}
               onOpenFolder={(folder: FolderNode) => setCurrentFolder(folder.id)}
               onOpenFile={(file: FileNode) => openPreview(file.id)}
+              onTagClick={(tag) => {
+                setFilterBarOpen(true);
+                setFilters({ tags: Array.from(new Set([...filters.tags, tag])) });
+              }}
               onContextMenu={(e, target) => {
                 e.preventDefault();
                 e.stopPropagation();
@@ -370,6 +460,10 @@ export function AppShell() {
               onClearSelection={() => clearSelection()}
               onOpenFolder={(folder) => setCurrentFolder(folder.id)}
               onOpenFile={(file) => openPreview(file.id)}
+              onTagClick={(tag) => {
+                setFilterBarOpen(true);
+                setFilters({ tags: Array.from(new Set([...filters.tags, tag])) });
+              }}
               onToggleStar={(file) => void toggleStarFiles([file.id])}
               onContextMenu={(e, target) => {
                 e.preventDefault();
@@ -490,10 +584,25 @@ export function AppShell() {
         menu={contextMenu}
         onClose={() => setContextMenu(null)}
         onOpenFolder={(folder) => setCurrentFolder(folder.id)}
+        onDownloadZip={(folder) =>
+          setFolderModal({ mode: 'zipConfirm', folder })
+        }
         onPreviewFile={(file) => openPreview(file.id)}
         onDownloadFile={(file) => void enqueueFileDownload(file)}
         onRename={handleRenameTarget}
         onMove={handleMoveTarget}
+        onEditTags={(file) => setFolderModal({ mode: 'tags', file })}
+        onUploadVersion={(file) => {
+          setVersionUploadTarget(file);
+          versionInputRef.current?.click();
+        }}
+        onSendToBot={(file) => {
+          const res = sendFileToBotHandoff(file, botUsername);
+          if (!res.opened) {
+            setBotToast(t('modals.botUsernameNeeded'));
+            setTimeout(() => setBotToast(null), 4000);
+          }
+        }}
         onToggleStar={(file) => void toggleStarFiles([file.id])}
         onInfo={(file) => openInfo(file.id)}
         onTrash={(target) => {
@@ -513,15 +622,21 @@ export function AppShell() {
         modal={folderModal}
         folders={folders}
         onClose={() => setFolderModal(null)}
-        onCreateFolder={async (name, parentId) => {
-          await createFolder(name, parentId);
+        onCreateFolder={async (name, parentId, color?: FolderColorId) => {
+          await createFolder(name, parentId, color);
         }}
-        onRename={async (id, newName) => {
+        onRename={async (id, newName, color?: FolderColorId) => {
           await renameNode(id, newName);
+          if (color) {
+            await setFolderColor(id, color);
+          }
         }}
         onMove={async (ids, targetFolderId) => {
           await moveNodes(ids, targetFolderId);
           clearSelection();
+        }}
+        onSaveTags={async (fileId, tags) => {
+          await setFileTags(fileId, tags);
         }}
         onConfirmDelete={async (ids) => {
           await deleteNodesPermanently(ids);
@@ -551,6 +666,28 @@ export function AppShell() {
 
       <SettingsModal />
       <TransferDrawer />
+      <PreUploadDuplicateModal />
+      <DuplicateScannerModal />
+
+      <input
+        ref={versionInputRef}
+        type="file"
+        className="hidden"
+        onChange={(e) => {
+          const picked = e.target.files?.[0];
+          if (picked && versionUploadTarget) {
+            enqueueNewFileVersion(versionUploadTarget, picked);
+          }
+          setVersionUploadTarget(null);
+          e.target.value = '';
+        }}
+      />
+
+      {botToast && (
+        <div className="fixed bottom-5 start-1/2 z-50 -translate-x-1/2 rounded-xl border border-amber-500/30 bg-amber-950/90 px-4 py-2 text-xs text-amber-200 shadow-lg rtl:translate-x-1/2">
+          {botToast}
+        </div>
+      )}
     </div>
   );
 }

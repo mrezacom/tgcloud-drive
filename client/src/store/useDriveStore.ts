@@ -1,8 +1,11 @@
 import { create } from 'zustand';
 import type {
+  AutoSortRule,
+  DigestSettings,
   FileNode,
   FolderNode,
   QuickFilter,
+  SearchFilters,
   SortConfig,
   VaultChannelInfo,
   VaultManifest,
@@ -10,11 +13,36 @@ import type {
 } from '../types/drive';
 
 export type SyncStatus = 'idle' | 'syncing' | 'synced' | 'error';
-export type SettingsTab = 'network' | 'vault' | 'security';
+export type SettingsTab = 'network' | 'vault' | 'rules' | 'security';
+
+export const EMPTY_SEARCH_FILTERS: SearchFilters = {
+  query: '',
+  types: [],
+  minMB: '',
+  maxMB: '',
+  dateFrom: '',
+  dateTo: '',
+  tags: [],
+  tagMatchMode: 'AND',
+};
+
+export function hasActiveSearchFilters(f: SearchFilters): boolean {
+  return Boolean(
+    f.query.trim() ||
+      f.types.length > 0 ||
+      f.minMB.trim() ||
+      f.maxMB.trim() ||
+      f.dateFrom ||
+      f.dateTo ||
+      f.tags.length > 0
+  );
+}
 
 interface DriveState {
   folders: FolderNode[];
   files: FileNode[];
+  autoSortRules: AutoSortRule[];
+  digestSettings: DigestSettings;
   manifestUpdatedAt: number;
   manifestMessageId: number | null;
 
@@ -27,7 +55,8 @@ interface DriveState {
   quickFilter: QuickFilter;
   viewMode: ViewMode;
   sort: SortConfig;
-  searchQuery: string;
+  filters: SearchFilters;
+  filterBarOpen: boolean;
 
   selectedIds: string[];
   lastSelectedId: string | null;
@@ -37,9 +66,16 @@ interface DriveState {
   isCommandPaletteOpen: boolean;
   isSettingsOpen: boolean;
   settingsTab: SettingsTab;
+  isDuplicateScannerOpen: boolean;
 
   hydrateFromManifest: (manifest: VaultManifest, manifestMessageId: number | null) => void;
-  setFoldersAndFiles: (folders: FolderNode[], files: FileNode[], updatedAt?: number) => void;
+  setFoldersAndFiles: (
+    folders: FolderNode[],
+    files: FileNode[],
+    updatedAt?: number,
+    autoSortRules?: AutoSortRule[],
+    digestSettings?: DigestSettings
+  ) => void;
   setManifestMessageId: (messageId: number | null) => void;
   setVaultChannels: (channels: VaultChannelInfo[], active: VaultChannelInfo | null) => void;
   setSyncStatus: (status: SyncStatus, error?: string | null) => void;
@@ -48,7 +84,9 @@ interface DriveState {
   setQuickFilter: (filter: QuickFilter) => void;
   setViewMode: (viewMode: ViewMode) => void;
   setSort: (sort: SortConfig) => void;
-  setSearchQuery: (searchQuery: string) => void;
+  setFilters: (patch: Partial<SearchFilters>) => void;
+  resetFilters: () => void;
+  setFilterBarOpen: (open: boolean) => void;
 
   selectSingle: (id: string) => void;
   toggleSelect: (id: string) => void;
@@ -63,12 +101,15 @@ interface DriveState {
   setCommandPaletteOpen: (open: boolean) => void;
   openSettings: (tab?: SettingsTab) => void;
   closeSettings: () => void;
+  setDuplicateScannerOpen: (open: boolean) => void;
   resetDrive: () => void;
 }
 
 export const useDriveStore = create<DriveState>((set, get) => ({
   folders: [],
   files: [],
+  autoSortRules: [],
+  digestSettings: { enabled: false, interval: 'weekly', lastSentAt: null },
   manifestUpdatedAt: 0,
   manifestMessageId: null,
 
@@ -81,7 +122,8 @@ export const useDriveStore = create<DriveState>((set, get) => ({
   quickFilter: 'all',
   viewMode: 'grid',
   sort: { field: 'updatedAt', direction: 'desc' },
-  searchQuery: '',
+  filters: { ...EMPTY_SEARCH_FILTERS },
+  filterBarOpen: false,
 
   selectedIds: [],
   lastSelectedId: null,
@@ -91,21 +133,37 @@ export const useDriveStore = create<DriveState>((set, get) => ({
   isCommandPaletteOpen: false,
   isSettingsOpen: false,
   settingsTab: 'network',
+  isDuplicateScannerOpen: false,
 
   hydrateFromManifest: (manifest, manifestMessageId) =>
     set({
       folders: manifest.folders,
       files: manifest.files,
+      autoSortRules: manifest.autoSortRules ?? [],
+      digestSettings: manifest.digestSettings ?? {
+        enabled: false,
+        interval: 'weekly',
+        lastSentAt: null,
+      },
       manifestUpdatedAt: manifest.updatedAt,
       manifestMessageId,
     }),
 
-  setFoldersAndFiles: (folders, files, updatedAt = Date.now()) =>
-    set({
+  setFoldersAndFiles: (
+    folders,
+    files,
+    updatedAt = Date.now(),
+    autoSortRules,
+    digestSettings
+  ) =>
+    set((state) => ({
       folders,
       files,
       manifestUpdatedAt: updatedAt,
-    }),
+      ...(autoSortRules !== undefined ? { autoSortRules } : {}),
+      ...(digestSettings !== undefined ? { digestSettings } : {}),
+      ...(autoSortRules === undefined && state.autoSortRules ? {} : {}),
+    })),
 
   setManifestMessageId: (manifestMessageId) => set({ manifestMessageId }),
 
@@ -133,7 +191,10 @@ export const useDriveStore = create<DriveState>((set, get) => ({
 
   setViewMode: (viewMode) => set({ viewMode }),
   setSort: (sort) => set({ sort }),
-  setSearchQuery: (searchQuery) => set({ searchQuery }),
+  setFilters: (patch) =>
+    set((state) => ({ filters: { ...state.filters, ...patch } })),
+  resetFilters: () => set({ filters: { ...EMPTY_SEARCH_FILTERS } }),
+  setFilterBarOpen: (filterBarOpen) => set({ filterBarOpen }),
 
   selectSingle: (id) => set({ selectedIds: [id], lastSelectedId: id }),
 
@@ -162,7 +223,8 @@ export const useDriveStore = create<DriveState>((set, get) => ({
     set({ selectedIds: merged });
   },
 
-  selectAll: (ids) => set({ selectedIds: ids, lastSelectedId: ids[ids.length - 1] ?? null }),
+  selectAll: (ids) =>
+    set({ selectedIds: ids, lastSelectedId: ids[ids.length - 1] ?? null }),
 
   clearSelection: () => set({ selectedIds: [], lastSelectedId: null }),
 
@@ -179,10 +241,15 @@ export const useDriveStore = create<DriveState>((set, get) => ({
 
   closeSettings: () => set({ isSettingsOpen: false }),
 
+  setDuplicateScannerOpen: (isDuplicateScannerOpen) =>
+    set({ isDuplicateScannerOpen }),
+
   resetDrive: () =>
     set({
       folders: [],
       files: [],
+      autoSortRules: [],
+      digestSettings: { enabled: false, interval: 'weekly', lastSentAt: null },
       manifestUpdatedAt: 0,
       manifestMessageId: null,
       vaultChannels: [],
@@ -191,10 +258,12 @@ export const useDriveStore = create<DriveState>((set, get) => ({
       syncError: null,
       currentFolderId: null,
       quickFilter: 'all',
-      searchQuery: '',
+      filters: { ...EMPTY_SEARCH_FILTERS },
+      filterBarOpen: false,
       selectedIds: [],
       lastSelectedId: null,
       previewFileId: null,
       infoFileId: null,
+      isDuplicateScannerOpen: false,
     }),
 }));

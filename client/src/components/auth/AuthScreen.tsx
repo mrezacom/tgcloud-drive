@@ -1,7 +1,6 @@
 import { useEffect, useState } from 'react';
 import {
   ChevronDown,
-  Cloud,
   Key,
   Languages,
   Moon,
@@ -9,6 +8,7 @@ import {
   Smartphone,
   Sun,
 } from 'lucide-react';
+import { CutCloudLogo } from '../brand/CutCloudLogo';
 import { useI18n } from '../../i18n';
 import { useAuthStore } from '../../store/useAuthStore';
 import { useSettingsStore } from '../../store/useSettingsStore';
@@ -104,8 +104,8 @@ export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
       <div className="relative z-10 w-full max-w-md rounded-2xl border border-subtle bg-surface/85 p-6 shadow-2xl backdrop-blur-xl sm:p-7">
         {/* Header */}
         <div className="mb-6 flex flex-col items-center text-center">
-          <div className="mb-3 flex h-12 w-12 items-center justify-center rounded-2xl bg-accent/15 text-accent ring-1 ring-accent/30">
-            <Cloud className="h-6 w-6" />
+          <div className="mb-3 flex h-13 w-13 items-center justify-center rounded-2xl bg-[#0B0F17] text-[#F8FAFC] ring-1 ring-white/10">
+            <CutCloudLogo className="h-8 w-8" />
           </div>
           <h1 className="text-xl font-semibold tracking-tight text-ink">
             {t('auth.title')}
@@ -235,7 +235,7 @@ export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
       </div>
 
       <footer className="relative z-10 mt-5 text-center font-mono text-[11px] text-muted/80">
-        {t('app.name')} · {t('app.developedBy')}
+        {t('app.name')} · {t('app.developedBy')} · {t('app.aiCollaboration')}
       </footer>
     </div>
   );

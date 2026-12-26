@@ -7,11 +7,17 @@ import { useTransferStore } from '../../store/useTransferStore';
 import type { FileNode } from '../../types/drive';
 import type { TransferTask } from '../../types/transfer';
 import { guessMimeType } from '../../utils/format';
-import { addUploadedFileToManifest, createFolder } from '../db/manifestSync';
+import {
+  addNewVersionToFile,
+  addUploadedFileToManifest,
+  createFolder,
+} from '../db/manifestSync';
+import { evaluateAutoSortRules } from '../rules/autoSort';
 import { getTelegramClient, resolvePeerEntity, withFloodWaitRetry } from './client';
 import {
   E2EE_CHUNK_SIZE,
   StreamingSha256,
+  computeSha256Hex,
   createE2eeHeader,
   deriveAesGcmKey,
   encryptChunkFrame,
@@ -19,9 +25,11 @@ import {
   getEncryptedTotalSize,
   toBase64,
 } from './crypto';
+import { useDuplicatePromptStore, type DuplicateResolution } from './uploadFlow';
 
 const MTPROTO_PART_SIZE = 512 * 1024; // 512 KiB
 const BIG_FILE_THRESHOLD = 10 * 1024 * 1024; // 10 MB
+const PREUPLOAD_HASH_MAX_BYTES = 256 * 1024 * 1024; // 256 MB
 
 interface UploadController {
   paused: boolean;
@@ -290,7 +298,8 @@ async function uploadSinglePartWithRetry(
 async function executeUploadTask(
   taskId: string,
   file: File,
-  folderId: string | null
+  folderId: string | null,
+  replaceExistingFileId?: string
 ): Promise<void> {
   const ctrl = uploadControllers.get(taskId);
   if (!ctrl || ctrl.cancelled) return;
@@ -356,7 +365,6 @@ async function executeUploadTask(
       stagingBuf = createE2eeHeader(salt, E2EE_CHUNK_SIZE);
     }
 
-    // Ensure sender connection ready
     await client.getSender(client.session.dcId);
 
     const appendToStaging = (chunk: Uint8Array) => {
@@ -366,7 +374,6 @@ async function executeUploadTask(
       stagingBuf = merged;
     };
 
-    // Bounded concurrent worker pool pulling parts sequentially from producer
     let nextPlainOffset = 0;
     let nextEncryptChunkIdx = 0;
     let emittedPartIndex = 0;
@@ -388,7 +395,6 @@ async function executeUploadTask(
         return { partIndex, bytes: raw };
       }
 
-      // E2EE streaming producer
       while (stagingBuf.byteLength < MTPROTO_PART_SIZE && !plainFinished) {
         if (file.size === 0) {
           const encrypted = await encryptChunkFrame(aesKey!, 0, true, new Uint8Array(0));
@@ -423,7 +429,6 @@ async function executeUploadTask(
       return { partIndex, bytes: outBytes };
     };
 
-    // Serialize part production with a lightweight promise lock while parallelizing network sends
     let produceLock: Promise<void> = Promise.resolve();
     const acquireNextPart = () => {
       const nextPromise = produceLock.then(() => produceNextPart());
@@ -458,7 +463,10 @@ async function executeUploadTask(
         const eta = speed > 0 ? remainingBytes / speed : null;
 
         useTransferStore.getState().updateTask(taskId, {
-          transferredBytes: Math.min(file.size, Math.round((bytesConfirmed / totalUploadBytes) * file.size)),
+          transferredBytes: Math.min(
+            file.size,
+            Math.round((bytesConfirmed / totalUploadBytes) * file.size)
+          ),
           progress,
           speedBytesPerSec: speed,
           etaSeconds: eta,
@@ -466,9 +474,7 @@ async function executeUploadTask(
       }
     };
 
-    await Promise.all(
-      Array.from({ length: workersCount }, () => runWorker())
-    );
+    await Promise.all(Array.from({ length: workersCount }, () => runWorker()));
 
     if (ctrl.cancelled) {
       throw new Error('TRANSFER_CANCELLED');
@@ -539,7 +545,7 @@ async function executeUploadTask(
     }
 
     const peer = await resolvePeerEntity(activeVault.id);
-    const localNodeId = crypto.randomUUID();
+    const localNodeId = replaceExistingFileId || crypto.randomUUID();
     const captionTag = useE2ee
       ? `#tgcloud #tgcloud_e2ee | ${file.name} | ${localNodeId}`
       : `#tgcloud | ${file.name} | ${localNodeId}`;
@@ -561,7 +567,11 @@ async function executeUploadTask(
     const updates = await withFloodWaitRetry(() => client.invoke(sendMediaReq));
     const sentMsg = await (
       client as unknown as {
-        _getResponseMessage: (req: unknown, res: unknown, entity: unknown) => Promise<Api.Message>;
+        _getResponseMessage: (
+          req: unknown,
+          res: unknown,
+          entity: unknown
+        ) => Promise<Api.Message>;
       }
     )._getResponseMessage(sendMediaReq, updates, peer);
 
@@ -571,26 +581,38 @@ async function executeUploadTask(
         ? sentMsg.media.document.dcId
         : client.session.dcId;
 
-    const now = Date.now();
-    const fileNode: FileNode = {
-      id: localNodeId,
-      name: file.name,
-      folderId,
-      size: file.size,
-      mimeType,
-      messageId: sentMsg.id,
-      chatId: activeVault.id,
-      dcId,
-      sha256,
-      isEncrypted: useE2ee,
-      encryptionSalt: salt ? toBase64(salt) : undefined,
-      starred: false,
-      trashed: false,
-      createdAt: now,
-      updatedAt: now,
-    };
-
-    await addUploadedFileToManifest(fileNode);
+    if (replaceExistingFileId) {
+      await addNewVersionToFile(replaceExistingFileId, {
+        messageId: sentMsg.id,
+        chatId: activeVault.id,
+        size: file.size,
+        mimeType,
+        dcId,
+        sha256,
+        isEncrypted: useE2ee,
+        encryptionSalt: salt ? toBase64(salt) : undefined,
+      });
+    } else {
+      const now = Date.now();
+      const fileNode: FileNode = {
+        id: localNodeId,
+        name: file.name,
+        folderId,
+        size: file.size,
+        mimeType,
+        messageId: sentMsg.id,
+        chatId: activeVault.id,
+        dcId,
+        sha256,
+        isEncrypted: useE2ee,
+        encryptionSalt: salt ? toBase64(salt) : undefined,
+        starred: false,
+        trashed: false,
+        createdAt: now,
+        updatedAt: now,
+      };
+      await addUploadedFileToManifest(fileNode);
+    }
 
     useTransferStore.getState().updateTask(taskId, {
       status: 'completed',
@@ -598,7 +620,7 @@ async function executeUploadTask(
       progress: 100,
       speedBytesPerSec: 0,
       etaSeconds: 0,
-      targetFileId: fileNode.id,
+      targetFileId: localNodeId,
     });
   } catch (err) {
     if (ctrl.cancelled || (err instanceof Error && err.message === 'TRANSFER_CANCELLED')) {
@@ -615,44 +637,170 @@ async function executeUploadTask(
   }
 }
 
-export function enqueueFilesUpload(
-  files: File[],
-  folderId: string | null
+function queueUploadJob(
+  file: File,
+  folderId: string | null,
+  replaceExistingFileId?: string
 ): void {
   const settings = useSettingsStore.getState();
+  const taskId = crypto.randomUUID();
+  const ctrl: UploadController = {
+    paused: false,
+    cancelled: false,
+    abortController: new AbortController(),
+    resumeWaiters: [],
+  };
+  uploadControllers.set(taskId, ctrl);
 
-  for (const file of files) {
-    const taskId = crypto.randomUUID();
-    const ctrl: UploadController = {
-      paused: false,
-      cancelled: false,
-      abortController: new AbortController(),
-      resumeWaiters: [],
-    };
-    uploadControllers.set(taskId, ctrl);
+  const task: TransferTask = {
+    id: taskId,
+    fileName: file.name,
+    mimeType: file.type || guessMimeType(file.name),
+    size: file.size,
+    transferredBytes: 0,
+    speedBytesPerSec: 0,
+    etaSeconds: null,
+    progress: 0,
+    direction: 'upload',
+    status: 'queued',
+    folderId,
+    targetFileId: replaceExistingFileId,
+    isEncrypted: settings.e2eeEnabled,
+    createdAt: Date.now(),
+    updatedAt: Date.now(),
+  };
 
-    const task: TransferTask = {
-      id: taskId,
-      fileName: file.name,
-      mimeType: file.type || guessMimeType(file.name),
-      size: file.size,
-      transferredBytes: 0,
-      speedBytesPerSec: 0,
-      etaSeconds: null,
-      progress: 0,
-      direction: 'upload',
-      status: 'queued',
-      folderId,
-      isEncrypted: settings.e2eeEnabled,
-      createdAt: Date.now(),
-      updatedAt: Date.now(),
-    };
+  useTransferStore.getState().addTask(task);
+  uploadQueue.push(() =>
+    executeUploadTask(taskId, file, folderId, replaceExistingFileId)
+  );
+  pumpUploadQueue();
+}
 
-    useTransferStore.getState().addTask(task);
-    uploadQueue.push(() => executeUploadTask(taskId, file, folderId));
+async function resolveAutoSortTargetFolder(
+  file: File,
+  explicitFolderId: string | null
+): Promise<string | null> {
+  const settings = useSettingsStore.getState();
+  if (!settings.autoApplyRulesOnUpload || explicitFolderId !== null) {
+    return explicitFolderId;
   }
 
-  pumpUploadQueue();
+  const drive = useDriveStore.getState();
+  const matched = evaluateAutoSortRules(
+    {
+      name: file.name,
+      mimeType: file.type || guessMimeType(file.name),
+      size: file.size,
+      isEncrypted: settings.e2eeEnabled,
+    },
+    drive.autoSortRules
+  );
+
+  if (!matched) return explicitFolderId;
+
+  if (
+    matched.targetFolderId &&
+    drive.folders.some((f) => !f.trashed && f.id === matched.targetFolderId)
+  ) {
+    return matched.targetFolderId;
+  }
+
+  if (matched.targetFolderName && matched.targetFolderName.trim()) {
+    const cleanName = matched.targetFolderName.trim();
+    const existing = drive.folders.find(
+      (f) =>
+        !f.trashed &&
+        f.parentId === null &&
+        f.name.trim().toLowerCase() === cleanName.toLowerCase()
+    );
+    if (existing) return existing.id;
+    if (matched.autoCreateFolder !== false) {
+      const created = await createFolder(cleanName, null);
+      return created.id;
+    }
+  }
+
+  return explicitFolderId;
+}
+
+export function enqueueNewFileVersion(existingFile: FileNode, file: File): void {
+  queueUploadJob(file, existingFile.folderId, existingFile.id);
+}
+
+export async function enqueueFilesUpload(
+  files: File[],
+  folderId: string | null,
+  options?: { skipDuplicateCheck?: boolean }
+): Promise<void> {
+  if (files.length === 0) return;
+
+  let batchAction: DuplicateResolution | null = null;
+
+  for (const file of files) {
+    const destinationFolderId = await resolveAutoSortTargetFolder(file, folderId);
+
+    if (!options?.skipDuplicateCheck) {
+      const activeFiles = useDriveStore
+        .getState()
+        .files.filter((f) => !f.trashed);
+
+      let sha256: string | undefined;
+      if (file.size <= PREUPLOAD_HASH_MAX_BYTES) {
+        try {
+          sha256 = await computeSha256Hex(file);
+        } catch {
+          sha256 = undefined;
+        }
+      }
+
+      const exactHashMatch = sha256
+        ? activeFiles.find((f) => f.sha256 && f.sha256 === sha256)
+        : undefined;
+      const sameFolderNameMatch = activeFiles.find(
+        (f) =>
+          f.folderId === destinationFolderId &&
+          f.name.toLowerCase() === file.name.toLowerCase()
+      );
+      const nameSizeMatch = activeFiles.find(
+        (f) => f.name.toLowerCase() === file.name.toLowerCase() && f.size === file.size
+      );
+
+      const match = exactHashMatch ?? sameFolderNameMatch ?? nameSizeMatch;
+      if (match) {
+        const matchKind = exactHashMatch
+          ? 'sha256'
+          : sameFolderNameMatch
+          ? 'same_name_folder'
+          : 'name_size';
+
+        let decision = batchAction;
+        if (!decision) {
+          const promptRes = await useDuplicatePromptStore.getState().enqueuePrompt({
+            file,
+            targetFolderId: destinationFolderId,
+            existingFile: match,
+            matchKind,
+            sha256,
+          });
+          decision = promptRes.action;
+          if (promptRes.applyToAll) {
+            batchAction = promptRes.action;
+          }
+        }
+
+        if (decision === 'skip') {
+          continue;
+        }
+        if (decision === 'new_version') {
+          queueUploadJob(file, match.folderId, match.id);
+          continue;
+        }
+      }
+    }
+
+    queueUploadJob(file, destinationFolderId);
+  }
 }
 
 function readEntryFiles(entry: FileSystemDirectoryEntry): Promise<FileSystemEntry[]> {
@@ -688,7 +836,7 @@ async function processDroppedEntry(
 ): Promise<void> {
   if (entry.isFile) {
     const file = await getFileFromEntry(entry as FileSystemFileEntry);
-    enqueueFilesUpload([file], parentFolderId);
+    await enqueueFilesUpload([file], parentFolderId);
     return;
   }
 
@@ -723,7 +871,7 @@ export async function enqueueDroppedDataTransfer(
   }
 
   if (dataTransfer.files && dataTransfer.files.length > 0) {
-    enqueueFilesUpload(Array.from(dataTransfer.files), targetFolderId);
+    await enqueueFilesUpload(Array.from(dataTransfer.files), targetFolderId);
   }
 }
 
@@ -750,14 +898,15 @@ export async function enqueueDirectoryInputFiles(
   };
 
   for (const file of Array.from(fileList)) {
-    const relPath = (file as File & { webkitRelativePath?: string }).webkitRelativePath || '';
+    const relPath =
+      (file as File & { webkitRelativePath?: string }).webkitRelativePath || '';
     const parts = relPath.split('/').filter(Boolean);
     if (parts.length <= 1) {
-      enqueueFilesUpload([file], rootFolderId);
+      await enqueueFilesUpload([file], rootFolderId);
     } else {
       const dirSegments = parts.slice(0, -1);
       const targetId = await ensureFolderPath(dirSegments);
-      enqueueFilesUpload([file], targetId);
+      await enqueueFilesUpload([file], targetId);
     }
   }
 }

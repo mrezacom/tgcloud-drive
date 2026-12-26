@@ -1,3 +1,5 @@
+import type { FilterPreset } from './drive';
+
 export type ConnectionMode = 'direct' | 'bridge';
 export type LanguageCode = 'fa' | 'en';
 export type ThemeMode = 'dark' | 'light';
@@ -17,6 +19,7 @@ export interface ServerConfig {
   defaultApiHash: string | null;
   socks5Configured: boolean;
   defaultBridgeMode: boolean;
+  botUsername?: string | null;
 }
 
 export interface AppSettings {
@@ -28,4 +31,8 @@ export interface AppSettings {
   e2eeEnabled: boolean;
   e2eePassphraseHint?: string;
   vaultChatId: string | null;
+  botUsername: string;
+  maxManifestSnapshots: number;
+  autoApplyRulesOnUpload: boolean;
+  filterPresets: FilterPreset[];
 }

@@ -3,6 +3,7 @@ import {
   ArrowDownUp,
   ChevronDown,
   ChevronRight,
+  CopyCheck,
   FolderPlus,
   FolderUp,
   Languages,
@@ -13,6 +14,7 @@ import {
   RefreshCw,
   Search,
   Settings,
+  SlidersHorizontal,
   Sun,
   Upload,
 } from 'lucide-react';
@@ -22,10 +24,14 @@ import {
   enqueueFilesUpload,
 } from '../../core/telegram/uploader';
 import { useI18n } from '../../i18n';
-import { useDriveStore } from '../../store/useDriveStore';
+import {
+  hasActiveSearchFilters,
+  useDriveStore,
+} from '../../store/useDriveStore';
 import { useSettingsStore } from '../../store/useSettingsStore';
 import type { SortField } from '../../types/drive';
 import { getFolderBreadcrumbs } from '../../utils/format';
+import { CutCloudLogo } from '../brand/CutCloudLogo';
 
 interface TopbarProps {
   onOpenMobileSidebar: () => void;
@@ -42,6 +48,11 @@ export function Topbar({
   const theme = useSettingsStore((s) => s.theme);
   const toggleTheme = useSettingsStore((s) => s.toggleTheme);
   const toggleLanguage = useSettingsStore((s) => s.toggleLanguage);
+  const filters = useDriveStore((s) => s.filters);
+  const filterBarOpen = useDriveStore((s) => s.filterBarOpen);
+  const setFilterBarOpen = useDriveStore((s) => s.setFilterBarOpen);
+  const setDuplicateScannerOpen = useDriveStore((s) => s.setDuplicateScannerOpen);
+  const filtersActive = hasActiveSearchFilters(filters);
 
   const folders = useDriveStore((s) => s.folders);
   const currentFolderId = useDriveStore((s) => s.currentFolderId);
@@ -124,6 +135,10 @@ export function Topbar({
         >
           <Menu className="h-5 w-5" />
         </button>
+
+        <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-[#0B0F17] text-[#F8FAFC] ring-1 ring-white/10 lg:hidden">
+          <CutCloudLogo className="h-4 w-4" />
+        </div>
 
         <nav className="flex min-w-0 items-center gap-1 text-sm">
           <button
@@ -431,6 +446,33 @@ export function Topbar({
             />
           </div>
         )}
+
+        {/* Filters & Duplicates */}
+        <button
+          type="button"
+          onClick={() => setFilterBarOpen(!filterBarOpen)}
+          title={t('topbar.filters')}
+          className={`relative inline-flex h-8 items-center gap-1.5 rounded-xl border px-2.5 text-xs font-medium transition-colors ${
+            filterBarOpen || filtersActive
+              ? 'border-accent/60 bg-accent/15 text-accent'
+              : 'border-subtle bg-card/60 text-muted hover:border-accent/50 hover:text-ink'
+          }`}
+        >
+          <SlidersHorizontal className="h-3.5 w-3.5" />
+          <span className="hidden xl:inline">{t('topbar.filters')}</span>
+          {filtersActive && (
+            <span className="h-1.5 w-1.5 rounded-full bg-accent" />
+          )}
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setDuplicateScannerOpen(true)}
+          title={t('topbar.duplicates')}
+          className="inline-flex h-8 w-8 items-center justify-center rounded-xl border border-subtle bg-card/60 text-muted hover:border-accent/50 hover:text-ink"
+        >
+          <CopyCheck className="h-3.5 w-3.5" />
+        </button>
 
         {/* Language, Theme, Settings */}
         <button

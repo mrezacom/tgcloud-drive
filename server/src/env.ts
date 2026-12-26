@@ -75,6 +75,20 @@ function resolveClientDistDir(): string {
   return candidates[0]!;
 }
 
+function parseOriginAllowlist(value: string | undefined): string[] {
+  if (!value || !value.trim()) return [];
+  return value
+    .split(',')
+    .map((s) => s.trim().toLowerCase().replace(/\/+$/, ''))
+    .filter(Boolean);
+}
+
+function parseBotUsername(value: string | undefined): string | null {
+  const raw = parseOptionalString(value);
+  if (!raw) return null;
+  return raw.replace(/^@+/, '');
+}
+
 export interface ServerEnv {
   port: number;
   tgApiId: number | null;
@@ -84,6 +98,8 @@ export interface ServerEnv {
   socks5Port: number;
   socks5User: string | null;
   socks5Pass: string | null;
+  wsBridgeAllowedOrigins: string[];
+  botUsername: string | null;
   clientDistDir: string;
 }
 
@@ -99,6 +115,8 @@ export function loadServerEnv(): ServerEnv {
     socks5Port: parsePort(process.env.SOCKS5_PORT, 10808, 'SOCKS5_PORT'),
     socks5User: parseOptionalString(process.env.SOCKS5_USER),
     socks5Pass: parseOptionalString(process.env.SOCKS5_PASS),
+    wsBridgeAllowedOrigins: parseOriginAllowlist(process.env.WS_BRIDGE_ALLOWED_ORIGINS),
+    botUsername: parseBotUsername(process.env.BOT_USERNAME),
     clientDistDir: resolveClientDistDir(),
   };
 }

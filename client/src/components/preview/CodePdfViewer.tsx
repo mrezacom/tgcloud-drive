@@ -1,9 +1,9 @@
 import { useEffect, useState } from 'react';
 import { Check, Copy, Loader2 } from 'lucide-react';
-import { ensureStreamServiceWorker, isStreamServiceWorkerReady } from '../../core/sw/streamBridge';
 import { fetchFilePreviewBlob } from '../../core/telegram/downloader';
 import { useI18n } from '../../i18n';
 import type { FileNode } from '../../types/drive';
+import { PdfViewer } from './PdfViewer';
 
 interface CodePdfViewerProps {
   file: FileNode;
@@ -14,42 +14,21 @@ const MAX_TEXT_PREVIEW_BYTES = 2 * 1024 * 1024; // 2 MB cap for DOM responsivene
 
 export function CodePdfViewer({ file, mode }: CodePdfViewerProps) {
   const { t } = useI18n();
-  const [pdfUrl, setPdfUrl] = useState<string | null>(null);
   const [textContent, setTextContent] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
 
   useEffect(() => {
+    if (mode === 'pdf') return;
+
     let active = true;
-    let objectUrl: string | null = null;
     setLoading(true);
     setErrorMsg(null);
-    setPdfUrl(null);
     setTextContent(null);
 
     const load = async () => {
       try {
-        if (mode === 'pdf') {
-          await ensureStreamServiceWorker();
-          const swOk = await isStreamServiceWorkerReady();
-          if (!active) return;
-
-          if (swOk) {
-            setPdfUrl(`/sw-stream/${encodeURIComponent(file.id)}`);
-            setLoading(false);
-            return;
-          }
-
-          const blob = await fetchFilePreviewBlob(file);
-          if (!active) return;
-          objectUrl = URL.createObjectURL(blob);
-          setPdfUrl(objectUrl);
-          setLoading(false);
-          return;
-        }
-
-        // Text / Code / Markdown / JSON
         if (file.size > MAX_TEXT_PREVIEW_BYTES) {
           setErrorMsg(
             `File is larger than 2 MB (${Math.round(file.size / 1024 / 1024)} MB). Download it to view in a local editor.`
@@ -81,9 +60,12 @@ export function CodePdfViewer({ file, mode }: CodePdfViewerProps) {
 
     return () => {
       active = false;
-      if (objectUrl) URL.revokeObjectURL(objectUrl);
     };
   }, [file, mode]);
+
+  if (mode === 'pdf') {
+    return <PdfViewer file={file} />;
+  }
 
   const handleCopy = async () => {
     if (!textContent) return;
@@ -110,16 +92,6 @@ export function CodePdfViewer({ file, mode }: CodePdfViewerProps) {
       <div className="max-w-md rounded-2xl border border-rose-500/30 bg-rose-500/10 p-5 text-center text-xs text-rose-300">
         {errorMsg}
       </div>
-    );
-  }
-
-  if (mode === 'pdf' && pdfUrl) {
-    return (
-      <iframe
-        src={pdfUrl}
-        title={file.name}
-        className="h-[80vh] w-full max-w-5xl rounded-2xl border border-subtle bg-white shadow-2xl"
-      />
     );
   }
 

@@ -28,6 +28,7 @@ RUN npm ci --omit=dev --workspace=@tg-cloud-drive/bot --include-workspace-root=f
   && npm cache clean --force
 
 COPY --from=builder /app/bot/dist ./bot/dist
+COPY assets ./assets
 
 RUN chown -R node:node /app
 USER node

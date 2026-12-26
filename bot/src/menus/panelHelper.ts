@@ -1,4 +1,4 @@
-import type { Context, InlineKeyboard } from 'grammy';
+import { InputFile, type Context, type InlineKeyboard } from 'grammy';
 import type { FileNode } from '../core/manifestStore.js';
 import type { AdminSessionState } from '../core/sessionState.js';
 
@@ -20,6 +20,19 @@ export function getSmartFileIcon(file: FileNode): string {
   return `${lock}📄`;
 }
 
+async function tryDeletePreviousPanel(
+  ctx: Context,
+  session: AdminSessionState
+): Promise<void> {
+  const msgId = ctx.callbackQuery?.message?.message_id ?? session.panelMessageId;
+  if (!msgId || !ctx.chat) return;
+  try {
+    await ctx.api.deleteMessage(ctx.chat.id, msgId);
+  } catch {
+    // Ignore if already deleted or older than 48h
+  }
+}
+
 export async function renderPanel(
   ctx: Context,
   session: AdminSessionState,
@@ -27,7 +40,7 @@ export async function renderPanel(
   replyMarkup: InlineKeyboard,
   forceNewMessage = false
 ): Promise<void> {
-  if (!forceNewMessage && ctx.callbackQuery?.message) {
+  if (!forceNewMessage && !session.panelIsPhoto && ctx.callbackQuery?.message) {
     try {
       await ctx.editMessageText(text, {
         parse_mode: 'HTML',
@@ -35,23 +48,25 @@ export async function renderPanel(
         link_preview_options: { is_disabled: true },
       });
       session.panelMessageId = ctx.callbackQuery.message.message_id;
+      session.panelIsPhoto = false;
       return;
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       if (msg.includes('message is not modified')) {
         return;
       }
-      // Fall through to send a fresh panel message if edit is no longer possible
+      // Fall through to send a fresh panel message
     }
   }
 
-  if (!forceNewMessage && session.panelMessageId && ctx.chat) {
+  if (!forceNewMessage && !session.panelIsPhoto && session.panelMessageId && ctx.chat) {
     try {
       await ctx.api.editMessageText(ctx.chat.id, session.panelMessageId, text, {
         parse_mode: 'HTML',
         reply_markup: replyMarkup,
         link_preview_options: { is_disabled: true },
       });
+      session.panelIsPhoto = false;
       return;
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
@@ -59,6 +74,10 @@ export async function renderPanel(
         return;
       }
     }
+  }
+
+  if (!forceNewMessage && session.panelIsPhoto) {
+    await tryDeletePreviousPanel(ctx, session);
   }
 
   const sent = await ctx.reply(text, {
@@ -67,4 +86,70 @@ export async function renderPanel(
     link_preview_options: { is_disabled: true },
   });
   session.panelMessageId = sent.message_id;
+  session.panelIsPhoto = false;
+}
+
+export async function renderPhotoPanel(
+  ctx: Context,
+  session: AdminSessionState,
+  photoPath: string | null,
+  caption: string,
+  replyMarkup: InlineKeyboard,
+  forceNewMessage = false
+): Promise<void> {
+  if (!photoPath || caption.length > 1000) {
+    await renderPanel(ctx, session, caption, replyMarkup, forceNewMessage);
+    return;
+  }
+
+  if (!forceNewMessage && session.panelIsPhoto && ctx.callbackQuery?.message) {
+    try {
+      await ctx.editMessageCaption({
+        caption,
+        parse_mode: 'HTML',
+        reply_markup: replyMarkup,
+      });
+      session.panelMessageId = ctx.callbackQuery.message.message_id;
+      session.panelIsPhoto = true;
+      return;
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (msg.includes('message is not modified')) {
+        return;
+      }
+    }
+  }
+
+  if (!forceNewMessage && session.panelIsPhoto && session.panelMessageId && ctx.chat) {
+    try {
+      await ctx.api.editMessageCaption(ctx.chat.id, session.panelMessageId, {
+        caption,
+        parse_mode: 'HTML',
+        reply_markup: replyMarkup,
+      });
+      session.panelIsPhoto = true;
+      return;
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (msg.includes('message is not modified')) {
+        return;
+      }
+    }
+  }
+
+  if (!forceNewMessage) {
+    await tryDeletePreviousPanel(ctx, session);
+  }
+
+  try {
+    const sent = await ctx.replyWithPhoto(new InputFile(photoPath), {
+      caption,
+      parse_mode: 'HTML',
+      reply_markup: replyMarkup,
+    });
+    session.panelMessageId = sent.message_id;
+    session.panelIsPhoto = true;
+  } catch {
+    await renderPanel(ctx, session, caption, replyMarkup, forceNewMessage);
+  }
 }

@@ -16,7 +16,12 @@ import {
 import { getOrFetchThumbnailUrl } from '../../core/telegram/thumbnails';
 import { useI18n } from '../../i18n';
 import type { FileNode, FolderNode } from '../../types/drive';
-import { categorizeFile, formatBytes, formatDate } from '../../utils/format';
+import {
+  categorizeFile,
+  formatBytes,
+  formatDate,
+  getFolderColorStyle,
+} from '../../utils/format';
 
 export function FileCategoryIcon({
   mimeType,
@@ -93,6 +98,7 @@ interface FileGridProps {
   onToggleCheckbox: (id: string) => void;
   onOpenFolder: (folder: FolderNode) => void;
   onOpenFile: (file: FileNode) => void;
+  onTagClick: (tag: string) => void;
   onContextMenu: (
     e: React.MouseEvent,
     target: { kind: 'folder'; node: FolderNode } | { kind: 'file'; node: FileNode }
@@ -108,6 +114,7 @@ export function FileGrid({
   onToggleCheckbox,
   onOpenFolder,
   onOpenFile,
+  onTagClick,
   onContextMenu,
   onDropMoveToFolder,
 }: FileGridProps) {
@@ -128,6 +135,7 @@ export function FileGrid({
           {folders.map((folder) => {
             const isSelected = selectedSet.has(folder.id);
             const isDropTarget = dragOverFolderId === folder.id;
+            const colorStyle = getFolderColorStyle(folder.color);
 
             return (
               <div
@@ -183,7 +191,9 @@ export function FileGrid({
                   {isSelected && <Check className="h-3 w-3" />}
                 </button>
 
-                <Folder className="h-5 w-5 shrink-0 fill-accent/20 text-accent" />
+                <Folder
+                  className={`h-5 w-5 shrink-0 ${colorStyle.fillClass} ${colorStyle.textClass}`}
+                />
 
                 <span className="min-w-0 flex-1 truncate text-start text-sm font-medium text-ink">
                   {folder.name}
@@ -209,6 +219,8 @@ export function FileGrid({
         <div className="grid grid-cols-2 gap-3.5 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5 2xl:grid-cols-6">
           {files.map((file) => {
             const isSelected = selectedSet.has(file.id);
+            const versionCount = file.versions?.length ?? 0;
+
             return (
               <div
                 key={file.id}
@@ -245,6 +257,11 @@ export function FileGrid({
 
                   {/* Badges top-end */}
                   <div className="absolute end-2.5 top-2.5 flex items-center gap-1">
+                    {versionCount > 0 && (
+                      <span className="rounded-md bg-black/60 px-1.5 py-0.5 font-mono text-[10px] text-sky-300 backdrop-blur-md">
+                        v{versionCount + 1}
+                      </span>
+                    )}
                     {file.isEncrypted && (
                       <span
                         title="AES-256-GCM E2EE"
@@ -262,32 +279,52 @@ export function FileGrid({
                 </div>
 
                 {/* Footer info */}
-                <div className="flex items-center gap-2 px-3 py-2.5">
-                  <div className="min-w-0 flex-1">
-                    <p className="truncate text-start text-xs font-medium text-ink">
-                      {file.name}
-                    </p>
-                    <div className="mt-0.5 flex items-center gap-2 text-[11px] text-muted">
-                      <span className="font-mono tabular-nums">
-                        {formatBytes(file.size, language)}
-                      </span>
-                      <span>·</span>
-                      <span className="truncate">
-                        {formatDate(file.updatedAt, language)}
-                      </span>
+                <div className="flex flex-1 flex-col justify-between gap-1.5 px-3 py-2.5">
+                  <div className="flex items-center gap-2">
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate text-start text-xs font-medium text-ink">
+                        {file.name}
+                      </p>
+                      <div className="mt-0.5 flex items-center gap-2 text-[11px] text-muted">
+                        <span className="font-mono tabular-nums">
+                          {formatBytes(file.size, language)}
+                        </span>
+                        <span>·</span>
+                        <span className="truncate">
+                          {formatDate(file.updatedAt, language)}
+                        </span>
+                      </div>
                     </div>
+
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onContextMenu(e, { kind: 'file', node: file });
+                      }}
+                      className="rounded-lg p-1 text-muted opacity-0 transition-opacity hover:bg-card hover:text-ink group-hover:opacity-100"
+                    >
+                      <MoreVertical className="h-4 w-4" />
+                    </button>
                   </div>
 
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onContextMenu(e, { kind: 'file', node: file });
-                    }}
-                    className="rounded-lg p-1 text-muted opacity-0 transition-opacity hover:bg-card hover:text-ink group-hover:opacity-100"
-                  >
-                    <MoreVertical className="h-4 w-4" />
-                  </button>
+                  {(file.tags?.length ?? 0) > 0 && (
+                    <div className="flex flex-wrap gap-1">
+                      {file.tags!.slice(0, 3).map((tag) => (
+                        <button
+                          key={tag}
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onTagClick(tag);
+                          }}
+                          className="rounded-full bg-accent/15 px-1.5 py-0.5 text-[10px] font-medium text-accent hover:bg-accent/25"
+                        >
+                          #{tag}
+                        </button>
+                      ))}
+                    </div>
+                  )}
                 </div>
               </div>
             );

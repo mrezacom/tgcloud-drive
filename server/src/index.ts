@@ -200,6 +200,7 @@ export function createApp(env: ServerEnv) {
       defaultBridgeMode: socks5Configured,
       socks5Host: env.socks5Host,
       socks5Port: env.socks5Port,
+      botUsername: env.botUsername,
     });
   });
 

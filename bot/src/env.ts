@@ -6,6 +6,12 @@ import dotenv from 'dotenv';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
+export const DEFAULT_BRAND_NAME = 'TGCloud Drive';
+export const DEFAULT_BRAND_ABOUT =
+  'BYO-Account Cloud Drive powered by your own Telegram account. Zero server file custody. Developed by Reza (with AI collaboration).';
+export const DEFAULT_BRAND_SHORT =
+  'Personal Telegram cloud drive • Developed by Reza (AI-assisted)';
+
 function loadEnvFiles(): void {
   const candidates = [
     path.resolve(process.cwd(), '.env'),
@@ -44,6 +50,24 @@ function parseOptionalString(value: string | undefined): string | null {
   if (value === undefined) return null;
   const trimmed = value.trim();
   return trimmed.length > 0 ? trimmed : null;
+}
+
+function parseBrandString(
+  value: string | undefined,
+  fallback: string,
+  maxLength: number,
+  envKey: string
+): string {
+  const trimmed = value?.trim();
+  const resolved = trimmed && trimmed.length > 0 ? trimmed : fallback;
+  const chars = Array.from(resolved);
+  if (chars.length > maxLength) {
+    console.warn(
+      `[tgcloud-bot] ${envKey} exceeds Telegram limit (${chars.length} > ${maxLength} chars); truncating safely.`
+    );
+    return chars.slice(0, maxLength).join('');
+  }
+  return resolved;
 }
 
 function parseAdminIds(value: string | undefined): Set<number> {
@@ -87,6 +111,10 @@ export interface BotEnv {
   botAdminIds: Set<number>;
   botDefaultLang: 'fa' | 'en';
   webappUrl: string | null;
+  botAutoBrand: boolean;
+  botBrandName: string;
+  botBrandAbout: string;
+  botBrandShort: string;
   socks5Enabled: boolean;
   socks5Host: string;
   socks5Port: number;
@@ -105,6 +133,25 @@ export function loadBotEnv(): BotEnv {
     botAdminIds: parseAdminIds(process.env.BOT_ADMIN_IDS),
     botDefaultLang: parseLang(process.env.BOT_DEFAULT_LANG),
     webappUrl: parseWebappUrl(process.env.WEBAPP_URL),
+    botAutoBrand: parseBoolean(process.env.BOT_AUTO_BRAND, false),
+    botBrandName: parseBrandString(
+      process.env.BOT_BRAND_NAME,
+      DEFAULT_BRAND_NAME,
+      64,
+      'BOT_BRAND_NAME'
+    ),
+    botBrandAbout: parseBrandString(
+      process.env.BOT_BRAND_ABOUT,
+      DEFAULT_BRAND_ABOUT,
+      512,
+      'BOT_BRAND_ABOUT'
+    ),
+    botBrandShort: parseBrandString(
+      process.env.BOT_BRAND_SHORT,
+      DEFAULT_BRAND_SHORT,
+      120,
+      'BOT_BRAND_SHORT'
+    ),
     socks5Enabled: parseBoolean(process.env.SOCKS5_ENABLED, false),
     socks5Host,
     socks5Port: parsePort(process.env.SOCKS5_PORT, 10808, 'SOCKS5_PORT'),

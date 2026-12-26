@@ -1,9 +1,10 @@
 import { InlineKeyboard, type Context } from 'grammy';
+import { resolveBrandLogoPath } from '../core/branding.js';
 import { getStorageStats, type ManifestStore } from '../core/manifestStore.js';
 import type { AdminSessionState } from '../core/sessionState.js';
 import type { BotEnv } from '../env.js';
 import { escapeHtml, fmt, formatBytes, formatTimestamp, getDict } from '../i18n/index.js';
-import { renderPanel } from './panelHelper.js';
+import { renderPhotoPanel } from './panelHelper.js';
 
 export async function showMainMenu(
   ctx: Context,
@@ -54,5 +55,6 @@ export async function showMainMenu(
     kb.row().webApp(dict.main.btnWebApp, env.webappUrl);
   }
 
-  await renderPanel(ctx, session, text, kb, forceNewMessage);
+  const logoPath = resolveBrandLogoPath();
+  await renderPhotoPanel(ctx, session, logoPath, text, kb, forceNewMessage);
 }

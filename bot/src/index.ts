@@ -1,8 +1,18 @@
 import { run, sequentialize } from '@grammyjs/runner';
-import { Bot, InlineKeyboard } from 'grammy';
+import { Bot, InlineKeyboard, InputFile } from 'grammy';
 import { SocksProxyAgent } from 'socks-proxy-agent';
-import { ManifestStore } from './core/manifestStore.js';
-import { getAdminSession, setDefaultBotLang } from './core/sessionState.js';
+import {
+  applyBotBranding,
+  getBotAvatarGuidance,
+  resolveBrandLogoPath,
+} from './core/branding.js';
+import { sendDigestToAdmins, startDigestScheduler } from './core/digestScheduler.js';
+import { ManifestStore, type FolderColorId } from './core/manifestStore.js';
+import {
+  BOT_FOLDER_COLORS,
+  getAdminSession,
+  setDefaultBotLang,
+} from './core/sessionState.js';
 import { buildSocks5hProxyUrl, loadBotEnv } from './env.js';
 import { handlePendingTextInput } from './handlers/textInputHandler.js';
 import {
@@ -11,8 +21,15 @@ import {
 } from './handlers/uploadHandler.js';
 import { escapeHtml, fmt, getDict } from './i18n/index.js';
 import { createAuthGuard } from './middleware/authGuard.js';
-import { showExplorerMenu } from './menus/explorerMenu.js';
-import { showFileDetailMenu, showMovePickerMenu } from './menus/fileDetailMenu.js';
+import {
+  showExplorerMenu,
+  showFolderColorMenu,
+} from './menus/explorerMenu.js';
+import {
+  showFileDetailMenu,
+  showFileVersionsMenu,
+  showMovePickerMenu,
+} from './menus/fileDetailMenu.js';
 import { showMainMenu } from './menus/mainMenu.js';
 import { promptSearchMenu } from './menus/searchMenu.js';
 import { checkVaultChannelHealth, showSettingsMenu } from './menus/settingsMenu.js';
@@ -77,7 +94,35 @@ async function bootstrap(): Promise<void> {
   // Commands
   bot.command(['start', 'menu'], async (ctx) => {
     const session = getAdminSession(ctx.from!.id);
+    const dict = getDict(session.lang);
     session.pendingAction = null;
+
+    const match = typeof ctx.match === 'string' ? ctx.match.trim() : '';
+    if (match.startsWith('file_')) {
+      const targetFileId = match.slice('file_'.length);
+      const manifest = await store.getManifest(true);
+      const file = manifest.files.find((f) => f.id === targetFileId && !f.trashed);
+      if (file) {
+        if (!file.starred) {
+          await store.setFileStarred(file.id, true);
+        }
+        try {
+          await ctx.api.copyMessage(ctx.chat.id, store.getVaultChannelId(), file.messageId);
+          await ctx.reply(dict.file.handoffStarred, { parse_mode: 'HTML' });
+        } catch (err) {
+          await ctx.reply(
+            fmt(dict.file.downloadError, {
+              error: escapeHtml(err instanceof Error ? err.message : String(err)),
+            }),
+            { parse_mode: 'HTML' }
+          );
+        }
+        await showFileDetailMenu(ctx, session, store, file.id, true);
+        return;
+      }
+      await ctx.reply(dict.file.notFound);
+    }
+
     await showMainMenu(ctx, session, store, env, true);
   });
 
@@ -90,6 +135,54 @@ async function bootstrap(): Promise<void> {
     const session = getAdminSession(ctx.from!.id);
     session.pendingAction = null;
     await showSettingsMenu(ctx, session, store);
+  });
+
+  bot.command('branding', async (ctx) => {
+    const session = getAdminSession(ctx.from!.id);
+    const dict = getDict(session.lang);
+    const result = await applyBotBranding(bot, {
+      name: env.botBrandName,
+      description: env.botBrandAbout,
+      shortDescription: env.botBrandShort,
+    });
+
+    const lines = [
+      result.ok ? dict.branding.successHeader : dict.branding.partialHeader,
+      fmt(dict.branding.updatedLine, {
+        fields: result.updated.length > 0 ? result.updated.join(', ') : 'none',
+      }),
+    ];
+    if (result.errors.length > 0) {
+      lines.push(
+        fmt(dict.branding.failedLine, {
+          errors: escapeHtml(result.errors.join(' | ')),
+        })
+      );
+    }
+    const logoPath = resolveBrandLogoPath();
+    if (logoPath) {
+      await ctx.reply(lines.join('\n'), { parse_mode: 'HTML' });
+      await ctx.replyWithPhoto(new InputFile(logoPath), {
+        caption: getBotAvatarGuidance(session.lang),
+        parse_mode: 'HTML',
+      });
+    } else {
+      lines.push('', getBotAvatarGuidance(session.lang));
+      await ctx.reply(lines.join('\n'), { parse_mode: 'HTML' });
+    }
+  });
+
+  bot.command('logo', async (ctx) => {
+    const session = getAdminSession(ctx.from!.id);
+    const logoPath = resolveBrandLogoPath();
+    if (!logoPath) {
+      await ctx.reply(getBotAvatarGuidance(session.lang), { parse_mode: 'HTML' });
+      return;
+    }
+    await ctx.replyWithPhoto(new InputFile(logoPath), {
+      caption: getBotAvatarGuidance(session.lang),
+      parse_mode: 'HTML',
+    });
   });
 
   // Callback query router
@@ -241,6 +334,22 @@ async function bootstrap(): Promise<void> {
         return;
       }
 
+      if (data === 'e:col' && session.currentFolderId) {
+        await showFolderColorMenu(ctx, session, store, session.currentFolderId);
+        await ctx.answerCallbackQuery();
+        return;
+      }
+
+      if (data.startsWith('col:') && session.currentFolderId) {
+        const colorId = data.slice('col:'.length) as FolderColorId;
+        if (BOT_FOLDER_COLORS.some((c) => c.id === colorId)) {
+          await store.setFolderColor(session.currentFolderId, colorId);
+        }
+        await showExplorerMenu(ctx, session, store);
+        await ctx.answerCallbackQuery({ text: dict.explorer.colorUpdatedToast });
+        return;
+      }
+
       if (data === 'e:tr_cur' && session.currentFolderId) {
         const manifest = await store.getManifest();
         const cur = manifest.folders.find((f) => f.id === session.currentFolderId);
@@ -324,6 +433,77 @@ async function bootstrap(): Promise<void> {
         await store.toggleStar(fileId);
         await showFileDetailMenu(ctx, session, store, fileId);
         await ctx.answerCallbackQuery({ text: dict.file.starredToast });
+        return;
+      }
+
+      if (data.startsWith('f:tag:')) {
+        const fileId = data.slice('f:tag:'.length);
+        const manifest = await store.getManifest();
+        const file = manifest.files.find((f) => f.id === fileId);
+        if (!file) {
+          await ctx.answerCallbackQuery({ text: dict.file.notFound });
+          return;
+        }
+        session.pendingAction = {
+          type: 'tags',
+          fileId: file.id,
+          panelMessageId: ctx.callbackQuery.message?.message_id,
+        };
+        const kb = new InlineKeyboard().text(dict.prompts.btnCancelInput, 'in:cancel');
+        await ctx.editMessageText(
+          fmt(dict.prompts.enterTags, { name: escapeHtml(file.name) }),
+          { parse_mode: 'HTML', reply_markup: kb }
+        );
+        await ctx.answerCallbackQuery();
+        return;
+      }
+
+      if (data.startsWith('f:ver:')) {
+        const fileId = data.slice('f:ver:'.length);
+        await showFileVersionsMenu(ctx, session, store, fileId);
+        await ctx.answerCallbackQuery();
+        return;
+      }
+
+      if (data.startsWith('f:vdl:')) {
+        const idx = Number.parseInt(data.slice('f:vdl:'.length), 10);
+        const fileId = session.activeVersionFileId;
+        const manifest = await store.getManifest();
+        const file = fileId ? manifest.files.find((f) => f.id === fileId) : undefined;
+        const version =
+          file && Number.isFinite(idx) && idx >= 0 ? file.versions?.[idx] : undefined;
+        if (!file || !version) {
+          await ctx.answerCallbackQuery({ text: dict.file.notFound, show_alert: true });
+          return;
+        }
+        try {
+          await ctx.api.copyMessage(ctx.chat!.id, version.chatId, version.messageId);
+          await ctx.answerCallbackQuery({ text: dict.file.downloadSent });
+        } catch (err) {
+          await ctx.answerCallbackQuery({
+            text: fmt(dict.file.downloadError, {
+              error: err instanceof Error ? err.message : 'Error',
+            }).slice(0, 190),
+            show_alert: true,
+          });
+        }
+        return;
+      }
+
+      if (data.startsWith('f:vrs:')) {
+        const idx = Number.parseInt(data.slice('f:vrs:'.length), 10);
+        const fileId = session.activeVersionFileId;
+        const manifest = await store.getManifest();
+        const file = fileId ? manifest.files.find((f) => f.id === fileId) : undefined;
+        const version =
+          file && Number.isFinite(idx) && idx >= 0 ? file.versions?.[idx] : undefined;
+        if (!file || !version) {
+          await ctx.answerCallbackQuery({ text: dict.file.notFound, show_alert: true });
+          return;
+        }
+        await store.restoreFileVersion(file.id, version.versionId);
+        await showFileDetailMenu(ctx, session, store, file.id);
+        await ctx.answerCallbackQuery({ text: dict.file.versionRestoredToast });
         return;
       }
 
@@ -417,6 +597,32 @@ async function bootstrap(): Promise<void> {
         return;
       }
 
+      if (data === 'set:dig_t') {
+        const manifest = await store.getManifest();
+        const enabled = !(manifest.digestSettings?.enabled ?? false);
+        await store.setDigestSettings({ enabled });
+        await showSettingsMenu(ctx, session, store);
+        await ctx.answerCallbackQuery();
+        return;
+      }
+
+      if (data === 'set:dig_i') {
+        const manifest = await store.getManifest();
+        const nextInterval =
+          manifest.digestSettings?.interval === 'monthly' ? 'weekly' : 'monthly';
+        await store.setDigestSettings({ interval: nextInterval });
+        await showSettingsMenu(ctx, session, store);
+        await ctx.answerCallbackQuery();
+        return;
+      }
+
+      if (data === 'set:dig_n') {
+        await sendDigestToAdmins(ctx.api, env, store, session.lang, ctx.chat?.id);
+        await showSettingsMenu(ctx, session, store, `📨 ${dict.settings.digestSentToast}`);
+        await ctx.answerCallbackQuery({ text: dict.settings.digestSentToast });
+        return;
+      }
+
       if (data === 'set:push') {
         await store.forcePushManifest();
         await showSettingsMenu(ctx, session, store, `✅ ${dict.main.syncSuccessToast}`);
@@ -428,6 +634,44 @@ async function bootstrap(): Promise<void> {
         const report = await checkVaultChannelHealth(ctx, session, store);
         await showSettingsMenu(ctx, session, store, report);
         await ctx.answerCallbackQuery();
+        return;
+      }
+
+      if (data === 'set:brand') {
+        const result = await applyBotBranding(bot, {
+          name: env.botBrandName,
+          description: env.botBrandAbout,
+          shortDescription: env.botBrandShort,
+        });
+        const summaryLines = [
+          result.ok ? dict.branding.successHeader : dict.branding.partialHeader,
+          fmt(dict.branding.updatedLine, {
+            fields: result.updated.length > 0 ? result.updated.join(', ') : 'none',
+          }),
+        ];
+        if (result.errors.length > 0) {
+          summaryLines.push(
+            fmt(dict.branding.failedLine, {
+              errors: escapeHtml(result.errors.join(' | ')),
+            })
+          );
+        }
+        summaryLines.push('', getBotAvatarGuidance(session.lang));
+        await showSettingsMenu(ctx, session, store, summaryLines.join('\n'));
+        const logoPath = resolveBrandLogoPath();
+        if (logoPath && ctx.chat) {
+          try {
+            await ctx.replyWithPhoto(new InputFile(logoPath), {
+              caption: getBotAvatarGuidance(session.lang),
+              parse_mode: 'HTML',
+            });
+          } catch {
+            // Non-fatal
+          }
+        }
+        await ctx.answerCallbackQuery({
+          text: result.ok ? dict.branding.toastSuccess : dict.branding.toastPartial,
+        });
         return;
       }
 
@@ -490,15 +734,37 @@ async function bootstrap(): Promise<void> {
     );
   }
 
+  // Optional startup Bot API branding (opt-in via BOT_AUTO_BRAND=true)
+  if (env.botAutoBrand) {
+    try {
+      const brandRes = await applyBotBranding(bot, {
+        name: env.botBrandName,
+        description: env.botBrandAbout,
+        shortDescription: env.botBrandShort,
+      });
+      console.log(
+        `[tgcloud-bot] BOT_AUTO_BRAND applied fields=[${brandRes.updated.join(', ')}]` +
+          (brandRes.errors.length > 0 ? ` warnings=${brandRes.errors.length}` : '')
+      );
+    } catch (err) {
+      console.warn(
+        '[tgcloud-bot] BOT_AUTO_BRAND skipped safely:',
+        err instanceof Error ? err.message : 'Unknown error'
+      );
+    }
+  }
+
   const proxyStatus = env.socks5Enabled
     ? `via socks5h://${env.socks5Host}:${env.socks5Port}`
     : 'direct HTTPS';
   console.log(`[tgcloud-bot] Starting runner (${proxyStatus})...`);
 
   const runner = run(bot);
+  const digestScheduler = startDigestScheduler(bot.api, env, store);
 
   const stopGracefully = async () => {
     console.log('[tgcloud-bot] Shutting down...');
+    digestScheduler.stop();
     if (runner.isRunning()) {
       await runner.stop();
     }

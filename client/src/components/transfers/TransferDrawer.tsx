@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import { cancelDownload, pauseDownload, resumeDownload } from '../../core/telegram/downloader';
 import { cancelUpload, pauseUpload, resumeUpload } from '../../core/telegram/uploader';
+import { cancelZipArchiveJob } from '../../core/zip/folderArchiver';
 import { useI18n } from '../../i18n';
 import { useTransferStore } from '../../store/useTransferStore';
 import { formatBytes, formatDuration, formatSpeed } from '../../utils/format';
@@ -48,9 +49,14 @@ export function TransferDrawer() {
     else resumeDownload(id);
   };
 
-  const handleCancel = (id: string, dir: 'upload' | 'download') => {
+  const handleCancel = (id: string, dir: 'upload' | 'download', mimeType?: string) => {
     if (dir === 'upload') cancelUpload(id);
-    else cancelDownload(id);
+    else if (mimeType === 'application/zip') {
+      cancelZipArchiveJob(id);
+      cancelDownload(id);
+    } else {
+      cancelDownload(id);
+    }
   };
 
   return (
@@ -182,7 +188,7 @@ export function TransferDrawer() {
                     {(isActive || isPaused || isQueued) && (
                       <button
                         type="button"
-                        onClick={() => handleCancel(task.id, task.direction)}
+                        onClick={() => handleCancel(task.id, task.direction, task.mimeType)}
                         title={t('transfers.cancel')}
                         className="rounded p-1 text-muted hover:bg-rose-500/10 hover:text-rose-400"
                       >

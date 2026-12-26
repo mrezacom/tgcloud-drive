@@ -1,6 +1,29 @@
-import { useState } from 'react';
-import { Check, Copy, Download, Eye, Lock, ShieldCheck, X } from 'lucide-react';
+import { useRef, useState } from 'react';
+import {
+  Check,
+  Copy,
+  Download,
+  Eye,
+  History,
+  Lock,
+  Plus,
+  RotateCcw,
+  Send,
+  ShieldCheck,
+  Tag,
+  Upload,
+  X,
+} from 'lucide-react';
+import {
+  restoreFileVersion,
+  setFileTags,
+  toggleStarFiles,
+} from '../../core/db/manifestSync';
+import { enqueueVersionDownload } from '../../core/telegram/downloader';
+import { sendFileToBotHandoff } from '../../core/telegram/miniApp';
+import { enqueueNewFileVersion } from '../../core/telegram/uploader';
 import { useI18n } from '../../i18n';
+import { useSettingsStore } from '../../store/useSettingsStore';
 import type { FileNode } from '../../types/drive';
 import { formatBytes, formatDate } from '../../utils/format';
 import { FileCategoryIcon, LazyThumbnail } from './FileGrid';
@@ -19,7 +42,12 @@ export function FileInfoDrawer({
   onDownload,
 }: FileInfoDrawerProps) {
   const { t, language } = useI18n();
+  const botUsername = useSettingsStore((s) => s.botUsername);
+
   const [copied, setCopied] = useState(false);
+  const [tagInput, setTagInput] = useState('');
+  const [botHint, setBotHint] = useState<string | null>(null);
+  const versionInputRef = useRef<HTMLInputElement | null>(null);
 
   if (!file) return null;
 
@@ -31,6 +59,30 @@ export function FileInfoDrawer({
       setTimeout(() => setCopied(false), 1800);
     } catch {
       // ignore
+    }
+  };
+
+  const handleAddTag = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const clean = tagInput.trim().replace(/^#+/, '');
+    if (!clean) return;
+    await setFileTags(file.id, [...(file.tags ?? []), clean]);
+    setTagInput('');
+  };
+
+  const handleRemoveTag = async (tag: string) => {
+    await setFileTags(
+      file.id,
+      (file.tags ?? []).filter((x) => x !== tag)
+    );
+  };
+
+  const handleSendToBot = async () => {
+    setBotHint(null);
+    await toggleStarFiles([file.id], true);
+    const res = sendFileToBotHandoff(file, botUsername);
+    if (!res.opened) {
+      setBotHint(t('modals.botUsernameNeeded'));
     }
   };
 
@@ -48,7 +100,6 @@ export function FileInfoDrawer({
       </div>
 
       <div className="flex-1 space-y-5 overflow-y-auto p-5">
-        {/* Visual Preview Card */}
         <div className="group relative aspect-video w-full overflow-hidden rounded-xl border border-subtle bg-card/50">
           <LazyThumbnail file={file} />
         </div>
@@ -88,6 +139,59 @@ export function FileInfoDrawer({
               <span>{t('context.download')}</span>
             </button>
           </div>
+
+          <button
+            type="button"
+            onClick={() => void handleSendToBot()}
+            className="mt-2 flex w-full items-center justify-center gap-1.5 rounded-xl border border-sky-500/30 bg-sky-500/10 px-3 py-2 text-xs font-medium text-sky-400 hover:bg-sky-500/20"
+          >
+            <Send className="h-3.5 w-3.5" />
+            <span>{t('modals.sendToBot')}</span>
+          </button>
+
+          {botHint && (
+            <p className="mt-1.5 text-[11px] text-amber-400">{botHint}</p>
+          )}
+        </div>
+
+        {/* Tags Editor */}
+        <div className="rounded-xl border border-subtle bg-card/40 p-3.5">
+          <div className="mb-2 flex items-center gap-1.5 text-xs font-medium text-muted">
+            <Tag className="h-3.5 w-3.5 text-accent" />
+            <span>{t('filters.tagsLabel')}</span>
+          </div>
+          <div className="mb-2 flex flex-wrap gap-1.5">
+            {(file.tags ?? []).map((tag) => (
+              <span
+                key={tag}
+                className="inline-flex items-center gap-1 rounded-full bg-accent/15 px-2 py-0.5 text-[11px] font-medium text-accent"
+              >
+                <span>#{tag}</span>
+                <button
+                  type="button"
+                  onClick={() => void handleRemoveTag(tag)}
+                  className="hover:text-ink"
+                >
+                  <X className="h-2.5 w-2.5" />
+                </button>
+              </span>
+            ))}
+          </div>
+          <form onSubmit={handleAddTag} className="flex gap-1.5">
+            <input
+              type="text"
+              value={tagInput}
+              onChange={(e) => setTagInput(e.target.value)}
+              placeholder={t('modals.addTagPlaceholder')}
+              className="flex-1 rounded-lg border border-subtle bg-surface px-2.5 py-1 text-xs text-ink outline-none focus:border-accent"
+            />
+            <button
+              type="submit"
+              className="rounded-lg border border-subtle bg-surface px-2 py-1 text-ink hover:border-accent/50"
+            >
+              <Plus className="h-3.5 w-3.5" />
+            </button>
+          </form>
         </div>
 
         {/* Encryption Status */}
@@ -109,6 +213,76 @@ export function FileInfoDrawer({
               {file.isEncrypted ? t('modals.e2eeActive') : t('modals.e2eeOff')}
             </div>
           </div>
+        </div>
+
+        {/* Version History */}
+        <div className="rounded-xl border border-subtle bg-card/40 p-3.5">
+          <div className="mb-2.5 flex items-center justify-between">
+            <span className="flex items-center gap-1.5 text-xs font-medium text-muted">
+              <History className="h-3.5 w-3.5 text-accent" />
+              <span>{t('modals.versionsTitle')}</span>
+            </span>
+            <button
+              type="button"
+              onClick={() => versionInputRef.current?.click()}
+              className="inline-flex items-center gap-1 rounded-lg border border-subtle bg-surface px-2 py-1 text-[11px] font-medium text-ink hover:border-accent/50"
+            >
+              <Upload className="h-3 w-3 text-accent" />
+              <span>{t('modals.uploadNewVersion')}</span>
+            </button>
+            <input
+              ref={versionInputRef}
+              type="file"
+              className="hidden"
+              onChange={(e) => {
+                const picked = e.target.files?.[0];
+                if (picked) enqueueNewFileVersion(file, picked);
+                e.target.value = '';
+              }}
+            />
+          </div>
+
+          {!file.versions || file.versions.length === 0 ? (
+            <p className="text-[11px] text-muted">{t('modals.noVersions')}</p>
+          ) : (
+            <div className="space-y-1.5">
+              {file.versions.map((ver, idx) => (
+                <div
+                  key={ver.versionId}
+                  className="flex items-center justify-between gap-2 rounded-lg border border-subtle bg-surface px-2.5 py-2 text-[11px]"
+                >
+                  <div className="min-w-0">
+                    <div className="font-mono text-ink">
+                      v{file.versions!.length - idx} ·{' '}
+                      {formatBytes(ver.size, language)}
+                    </div>
+                    <div className="text-[10px] text-muted">
+                      {formatDate(ver.createdAt, language)}
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() => void enqueueVersionDownload(file, ver)}
+                      title={t('modals.downloadVersion')}
+                      className="rounded p-1 text-transfer hover:bg-card"
+                    >
+                      <Download className="h-3.5 w-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void restoreFileVersion(file.id, ver.versionId)}
+                      title={t('modals.restoreVersion')}
+                      className="rounded p-1 text-emerald-400 hover:bg-card"
+                    >
+                      <RotateCcw className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
         </div>
 
         {/* Technical Metadata Grid */}

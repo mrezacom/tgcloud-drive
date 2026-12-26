@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 import { setBridgeMode } from '../core/telegram/wsInterceptor';
+import type { FilterPreset } from '../types/drive';
 import type {
   ConnectionMode,
   LanguageCode,
@@ -12,6 +13,7 @@ import type {
 export interface ExtendedServerConfig extends ServerConfig {
   socks5Host?: string;
   socks5Port?: number;
+  botUsername?: string | null;
 }
 
 interface SettingsState {
@@ -24,6 +26,10 @@ interface SettingsState {
   e2eeEnabled: boolean;
   e2eePassphraseHint: string;
   vaultChatId: string | null;
+  botUsername: string;
+  maxManifestSnapshots: number;
+  autoApplyRulesOnUpload: boolean;
+  filterPresets: FilterPreset[];
 
   // Volatile / non-persisted runtime state
   serverConfig: ExtendedServerConfig | null;
@@ -41,6 +47,11 @@ interface SettingsState {
   setE2eeEnabled: (enabled: boolean) => void;
   setE2eePassphrase: (passphrase: string | null, hint?: string) => void;
   setVaultChatId: (chatId: string | null) => void;
+  setBotUsername: (username: string) => void;
+  setMaxManifestSnapshots: (count: number) => void;
+  setAutoApplyRulesOnUpload: (enabled: boolean) => void;
+  addFilterPreset: (preset: FilterPreset) => void;
+  removeFilterPreset: (id: string) => void;
   loadServerConfig: () => Promise<ExtendedServerConfig | null>;
   checkProxyHealth: () => Promise<ProxyHealthResult>;
 }
@@ -69,6 +80,10 @@ export const useSettingsStore = create<SettingsState>()(
       e2eeEnabled: false,
       e2eePassphraseHint: '',
       vaultChatId: null,
+      botUsername: '',
+      maxManifestSnapshots: 10,
+      autoApplyRulesOnUpload: true,
+      filterPresets: [],
 
       serverConfig: null,
       proxyHealth: null,
@@ -125,6 +140,28 @@ export const useSettingsStore = create<SettingsState>()(
 
       setVaultChatId: (vaultChatId) => set({ vaultChatId }),
 
+      setBotUsername: (botUsername) =>
+        set({ botUsername: botUsername.trim().replace(/^@+/, '') }),
+
+      setMaxManifestSnapshots: (count) =>
+        set({ maxManifestSnapshots: Math.min(25, Math.max(1, Math.round(count))) }),
+
+      setAutoApplyRulesOnUpload: (autoApplyRulesOnUpload) =>
+        set({ autoApplyRulesOnUpload }),
+
+      addFilterPreset: (preset) =>
+        set((state) => ({
+          filterPresets: [
+            preset,
+            ...state.filterPresets.filter((p) => p.id !== preset.id),
+          ].slice(0, 10),
+        })),
+
+      removeFilterPreset: (id) =>
+        set((state) => ({
+          filterPresets: state.filterPresets.filter((p) => p.id !== id),
+        })),
+
       loadServerConfig: async () => {
         try {
           const res = await fetch('/api/config', { cache: 'no-store' });
@@ -139,6 +176,9 @@ export const useSettingsStore = create<SettingsState>()(
           set({
             serverConfig: cfg,
             connectionMode: nextMode,
+            ...(cfg.botUsername && !state.botUsername
+              ? { botUsername: cfg.botUsername }
+              : {}),
           });
           return cfg;
         } catch {
@@ -180,6 +220,10 @@ export const useSettingsStore = create<SettingsState>()(
         e2eeEnabled: state.e2eeEnabled,
         e2eePassphraseHint: state.e2eePassphraseHint,
         vaultChatId: state.vaultChatId,
+        botUsername: state.botUsername,
+        maxManifestSnapshots: state.maxManifestSnapshots,
+        autoApplyRulesOnUpload: state.autoApplyRulesOnUpload,
+        filterPresets: state.filterPresets,
       }),
       onRehydrateStorage: () => (state) => {
         if (state) {

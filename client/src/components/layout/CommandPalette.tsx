@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
+  CopyCheck,
   Folder,
   FolderPlus,
   Languages,
@@ -25,6 +26,7 @@ interface PaletteItem {
   group: 'action' | 'folder' | 'file';
   title: string;
   subtitle?: string;
+  searchExtra?: string;
   icon: React.ReactNode;
   onSelect: () => void;
 }
@@ -38,6 +40,7 @@ export function CommandPalette({ onNewFolder }: CommandPaletteProps) {
   const setCurrentFolder = useDriveStore((s) => s.setCurrentFolder);
   const openPreview = useDriveStore((s) => s.openPreview);
   const openSettings = useDriveStore((s) => s.openSettings);
+  const setDuplicateScannerOpen = useDriveStore((s) => s.setDuplicateScannerOpen);
   const toggleTheme = useSettingsStore((s) => s.toggleTheme);
   const toggleLanguage = useSettingsStore((s) => s.toggleLanguage);
 
@@ -73,6 +76,16 @@ export function CommandPalette({ onNewFolder }: CommandPaletteProps) {
         onSelect: () => {
           setOpen(false);
           void syncManifestNow();
+        },
+      },
+      {
+        id: 'act-duplicates',
+        group: 'action',
+        title: t('palette.actionDuplicates'),
+        icon: <CopyCheck className="h-4 w-4 text-amber-400" />,
+        onSelect: () => {
+          setOpen(false);
+          setDuplicateScannerOpen(true);
         },
       },
       {
@@ -128,6 +141,7 @@ export function CommandPalette({ onNewFolder }: CommandPaletteProps) {
         group: 'file' as const,
         title: f.name,
         subtitle: formatBytes(f.size, language),
+        searchExtra: (f.tags ?? []).join(' '),
         icon: (
           <FileCategoryIcon
             mimeType={f.mimeType}
@@ -146,7 +160,11 @@ export function CommandPalette({ onNewFolder }: CommandPaletteProps) {
     if (!q) return [...actions.slice(0, 3), ...folderItems.slice(0, 4), ...fileItems.slice(0, 6)];
 
     return all
-      .filter((item) => item.title.toLowerCase().includes(q))
+      .filter(
+        (item) =>
+          item.title.toLowerCase().includes(q) ||
+          (item.searchExtra?.toLowerCase().includes(q) ?? false)
+      )
       .slice(0, 20);
   }, [
     query,
@@ -157,6 +175,7 @@ export function CommandPalette({ onNewFolder }: CommandPaletteProps) {
     setOpen,
     onNewFolder,
     openSettings,
+    setDuplicateScannerOpen,
     toggleTheme,
     toggleLanguage,
     setCurrentFolder,

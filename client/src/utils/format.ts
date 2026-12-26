@@ -1,5 +1,35 @@
 import type { LanguageCode } from '../types/settings';
-import type { FileNode, FolderNode, QuickFilter, SortConfig } from '../types/drive';
+import type {
+  FileNode,
+  FolderColorId,
+  FolderNode,
+  QuickFilter,
+  SearchFilters,
+  SortConfig,
+} from '../types/drive';
+
+export interface FolderColorMeta {
+  id: FolderColorId;
+  textClass: string;
+  fillClass: string;
+  dotClass: string;
+  ringClass: string;
+}
+
+export const FOLDER_COLORS: FolderColorMeta[] = [
+  { id: 'indigo', textClass: 'text-indigo-400', fillClass: 'fill-indigo-400/25', dotClass: 'bg-indigo-400', ringClass: 'ring-indigo-400/40' },
+  { id: 'sky', textClass: 'text-sky-400', fillClass: 'fill-sky-400/25', dotClass: 'bg-sky-400', ringClass: 'ring-sky-400/40' },
+  { id: 'emerald', textClass: 'text-emerald-400', fillClass: 'fill-emerald-400/25', dotClass: 'bg-emerald-400', ringClass: 'ring-emerald-400/40' },
+  { id: 'amber', textClass: 'text-amber-400', fillClass: 'fill-amber-400/25', dotClass: 'bg-amber-400', ringClass: 'ring-amber-400/40' },
+  { id: 'rose', textClass: 'text-rose-400', fillClass: 'fill-rose-400/25', dotClass: 'bg-rose-400', ringClass: 'ring-rose-400/40' },
+  { id: 'violet', textClass: 'text-violet-400', fillClass: 'fill-violet-400/25', dotClass: 'bg-violet-400', ringClass: 'ring-violet-400/40' },
+  { id: 'cyan', textClass: 'text-cyan-400', fillClass: 'fill-cyan-400/25', dotClass: 'bg-cyan-400', ringClass: 'ring-cyan-400/40' },
+  { id: 'slate', textClass: 'text-zinc-400', fillClass: 'fill-zinc-400/25', dotClass: 'bg-zinc-400', ringClass: 'ring-zinc-400/40' },
+];
+
+export function getFolderColorStyle(color?: string): FolderColorMeta {
+  return FOLDER_COLORS.find((c) => c.id === color) ?? FOLDER_COLORS[0]!;
+}
 
 export function formatBytes(bytes: number, lang: LanguageCode = 'en'): string {
   if (!Number.isFinite(bytes) || bytes <= 0) {
@@ -12,7 +42,10 @@ export function formatBytes(bytes: number, lang: LanguageCode = 'en'): string {
   const k = 1024;
   const i = Math.min(units.length - 1, Math.floor(Math.log(bytes) / Math.log(k)));
   const value = bytes / Math.pow(k, i);
-  const formatted = i === 0 ? Math.round(value).toString() : value.toFixed(value >= 100 ? 0 : value >= 10 ? 1 : 2);
+  const formatted =
+    i === 0
+      ? Math.round(value).toString()
+      : value.toFixed(value >= 100 ? 0 : value >= 10 ? 1 : 2);
   return `${formatted} ${units[i]}`;
 }
 
@@ -157,6 +190,63 @@ export function matchesQuickFilter(file: FileNode, filter: QuickFilter): boolean
   return true;
 }
 
+export function matchesSearchFilters(file: FileNode, filters: SearchFilters): boolean {
+  const q = filters.query.trim().toLowerCase();
+  if (q) {
+    const nameMatch = file.name.toLowerCase().includes(q);
+    const tagMatch = (file.tags ?? []).some((tag) => tag.toLowerCase().includes(q));
+    if (!nameMatch && !tagMatch) return false;
+  }
+
+  if (filters.types.length > 0) {
+    const cat = categorizeFile(file.mimeType, file.name);
+    const matchedType = filters.types.some((t) => {
+      if (t === 'encrypted') return file.isEncrypted;
+      if (t === 'video') return cat === 'video';
+      if (t === 'image') return cat === 'image';
+      if (t === 'audio') return cat === 'audio';
+      if (t === 'archive') return cat === 'archive';
+      if (t === 'document') return cat === 'pdf' || cat === 'document' || cat === 'code';
+      return false;
+    });
+    if (!matchedType) return false;
+  }
+
+  const minMB = Number.parseFloat(filters.minMB);
+  if (Number.isFinite(minMB) && minMB > 0) {
+    if (file.size < minMB * 1024 * 1024) return false;
+  }
+
+  const maxMB = Number.parseFloat(filters.maxMB);
+  if (Number.isFinite(maxMB) && maxMB > 0) {
+    if (file.size > maxMB * 1024 * 1024) return false;
+  }
+
+  if (filters.dateFrom) {
+    const fromMs = new Date(`${filters.dateFrom}T00:00:00`).getTime();
+    if (Number.isFinite(fromMs) && file.createdAt < fromMs) return false;
+  }
+
+  if (filters.dateTo) {
+    const toMs = new Date(`${filters.dateTo}T23:59:59.999`).getTime();
+    if (Number.isFinite(toMs) && file.createdAt > toMs) return false;
+  }
+
+  if (filters.tags.length > 0) {
+    const fileTags = new Set((file.tags ?? []).map((t) => t.toLowerCase()));
+    if (filters.tagMatchMode === 'AND') {
+      for (const reqTag of filters.tags) {
+        if (!fileTags.has(reqTag.toLowerCase())) return false;
+      }
+    } else {
+      const any = filters.tags.some((reqTag) => fileTags.has(reqTag.toLowerCase()));
+      if (!any) return false;
+    }
+  }
+
+  return true;
+}
+
 export function sortFolders(folders: FolderNode[], sort: SortConfig): FolderNode[] {
   const dir = sort.direction === 'asc' ? 1 : -1;
   return [...folders].sort((a, b) => {
@@ -168,7 +258,6 @@ export function sortFolders(folders: FolderNode[], sort: SortConfig): FolderNode
       numeric: true,
       sensitivity: 'base',
     });
-    // Only reverse folder alphabetical order when explicitly sorting by name
     return sort.field === 'name' ? nameCmp * dir : nameCmp;
   });
 }

@@ -3,7 +3,6 @@ import {
   ChevronDown,
   ChevronRight,
   Clock,
-  Cloud,
   FileText,
   Folder,
   Globe,
@@ -20,12 +19,13 @@ import {
   X,
 } from 'lucide-react';
 import { pingTelegramDc } from '../../core/telegram/client';
+import { CutCloudLogo } from '../brand/CutCloudLogo';
 import { useI18n } from '../../i18n';
 import { useAuthStore } from '../../store/useAuthStore';
 import { useDriveStore } from '../../store/useDriveStore';
 import { useSettingsStore } from '../../store/useSettingsStore';
 import type { FolderNode, QuickFilter } from '../../types/drive';
-import { formatBytes } from '../../utils/format';
+import { formatBytes, getFolderColorStyle } from '../../utils/format';
 
 interface SidebarProps {
   mobileOpen: boolean;
@@ -125,7 +125,9 @@ function SidebarFolderTree({
               ) : (
                 <span className="w-4 shrink-0" />
               )}
-              <Folder className="h-3.5 w-3.5 shrink-0 text-accent" />
+              <Folder
+                className={`h-3.5 w-3.5 shrink-0 ${getFolderColorStyle(folder.color).textClass}`}
+              />
               <span className="truncate">{folder.name}</span>
             </div>
 
@@ -203,8 +205,8 @@ export function Sidebar({
       {/* Brand + User */}
       <div className="flex items-center justify-between border-b border-subtle px-4 py-3.5">
         <div className="flex items-center gap-2.5">
-          <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-accent text-white shadow-sm">
-            <Cloud className="h-4 w-4" />
+          <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-[#0B0F17] text-[#F8FAFC] ring-1 ring-white/10 shadow-sm">
+            <CutCloudLogo className="h-5 w-5" />
           </div>
           <div className="min-w-0">
             <div className="truncate text-sm font-semibold tracking-tight text-ink">

@@ -204,6 +204,19 @@ export function attachSocksBridge(httpServer: http.Server, env: ServerEnv): WebS
       return;
     }
 
+    if (env.wsBridgeAllowedOrigins.length > 0) {
+      const reqOrigin = (req.headers.origin ?? '').trim().toLowerCase().replace(/\/+$/, '');
+      if (!reqOrigin || !env.wsBridgeAllowedOrigins.includes(reqOrigin)) {
+        rejectUpgrade(
+          socket,
+          403,
+          'Forbidden',
+          'Origin is not permitted by WS_BRIDGE_ALLOWED_ORIGINS.'
+        );
+        return;
+      }
+    }
+
     const targetParam = parsedReqUrl.searchParams.get('target');
     const validation = validateTelegramWsTarget(targetParam);
     if (!validation.valid) {

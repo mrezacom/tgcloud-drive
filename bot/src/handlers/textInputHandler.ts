@@ -66,6 +66,21 @@ export async function handlePendingTextInput(
     return true;
   }
 
+  if (action.type === 'tags') {
+    const parsedTags =
+      rawText === '-' || rawText.toLowerCase() === 'clear'
+        ? []
+        : rawText.split(/[\s,]+/).filter(Boolean);
+    const saved = await store.setFileTags(action.fileId, parsedTags);
+    const tagsLabel = saved.length > 0 ? saved.map((t) => `#${t}`).join(' ') : dict.file.tagsNone;
+    await ctx.reply(
+      fmt(dict.prompts.tagsSaved, { tags: escapeHtml(tagsLabel) }),
+      { parse_mode: 'HTML' }
+    );
+    await showFileDetailMenu(ctx, session, store, action.fileId, true);
+    return true;
+  }
+
   if (action.type === 'search') {
     await showSearchResults(ctx, session, store, rawText, true);
     return true;

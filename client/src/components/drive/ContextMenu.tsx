@@ -1,13 +1,17 @@
 import { useEffect, useRef } from 'react';
 import {
+  Archive,
   Download,
   Eye,
   FolderInput,
   FolderOpen,
+  History,
   Info,
   Pencil,
   RotateCcw,
+  Send,
   Star,
+  Tag,
   Trash2,
 } from 'lucide-react';
 import { useI18n } from '../../i18n';
@@ -27,10 +31,14 @@ interface ContextMenuProps {
   menu: ContextMenuState | null;
   onClose: () => void;
   onOpenFolder: (folder: FolderNode) => void;
+  onDownloadZip: (folder: FolderNode) => void;
   onPreviewFile: (file: FileNode) => void;
   onDownloadFile: (file: FileNode) => void;
   onRename: (target: ContextMenuTarget) => void;
   onMove: (target: ContextMenuTarget) => void;
+  onEditTags: (file: FileNode) => void;
+  onUploadVersion: (file: FileNode) => void;
+  onSendToBot: (file: FileNode) => void;
   onToggleStar: (file: FileNode) => void;
   onInfo: (file: FileNode) => void;
   onTrash: (target: ContextMenuTarget) => void;
@@ -42,10 +50,14 @@ export function ContextMenu({
   menu,
   onClose,
   onOpenFolder,
+  onDownloadZip,
   onPreviewFile,
   onDownloadFile,
   onRename,
   onMove,
+  onEditTags,
+  onUploadVersion,
+  onSendToBot,
   onToggleStar,
   onInfo,
   onTrash,
@@ -76,15 +88,21 @@ export function ContextMenu({
   if (!menu) return null;
 
   const isTrashed = menu.target.node.trashed;
-  const menuWidth = 208;
-  const menuHeight = 290;
+  const menuWidth = 224;
+  const menuHeight = 380;
   const clampedLeft = Math.max(
     8,
-    Math.min(menu.x, (typeof window !== 'undefined' ? window.innerWidth : 1200) - menuWidth - 8)
+    Math.min(
+      menu.x,
+      (typeof window !== 'undefined' ? window.innerWidth : 1200) - menuWidth - 8
+    )
   );
   const clampedTop = Math.max(
     8,
-    Math.min(menu.y, (typeof window !== 'undefined' ? window.innerHeight : 800) - menuHeight - 8)
+    Math.min(
+      menu.y,
+      (typeof window !== 'undefined' ? window.innerHeight : 800) - menuHeight - 8
+    )
   );
 
   const itemClass =
@@ -94,20 +112,33 @@ export function ContextMenu({
     <div
       ref={ref}
       style={{ left: `${clampedLeft}px`, top: `${clampedTop}px` }}
-      className="fixed z-50 w-52 rounded-xl border border-subtle bg-surface/95 p-1.5 shadow-2xl backdrop-blur-xl"
+      className="fixed z-50 w-56 rounded-xl border border-subtle bg-surface/95 p-1.5 shadow-2xl backdrop-blur-xl"
     >
       {!isTrashed && menu.target.kind === 'folder' && (
-        <button
-          type="button"
-          onClick={() => {
-            onOpenFolder(menu.target.node as FolderNode);
-            onClose();
-          }}
-          className={itemClass}
-        >
-          <FolderOpen className="h-3.5 w-3.5 text-accent" />
-          <span>{t('context.open')}</span>
-        </button>
+        <>
+          <button
+            type="button"
+            onClick={() => {
+              onOpenFolder(menu.target.node as FolderNode);
+              onClose();
+            }}
+            className={itemClass}
+          >
+            <FolderOpen className="h-3.5 w-3.5 text-accent" />
+            <span>{t('context.open')}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              onDownloadZip(menu.target.node as FolderNode);
+              onClose();
+            }}
+            className={itemClass}
+          >
+            <Archive className="h-3.5 w-3.5 text-transfer" />
+            <span>{t('context.downloadZip')}</span>
+          </button>
+        </>
       )}
 
       {!isTrashed && menu.target.kind === 'file' && (
@@ -133,6 +164,17 @@ export function ContextMenu({
           >
             <Download className="h-3.5 w-3.5 text-transfer" />
             <span>{t('context.download')}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              onSendToBot(menu.target.node as FileNode);
+              onClose();
+            }}
+            className={itemClass}
+          >
+            <Send className="h-3.5 w-3.5 text-sky-400" />
+            <span>{t('context.sendToBot')}</span>
           </button>
         </>
       )}
@@ -167,6 +209,28 @@ export function ContextMenu({
 
       {!isTrashed && menu.target.kind === 'file' && (
         <>
+          <button
+            type="button"
+            onClick={() => {
+              onEditTags(menu.target.node as FileNode);
+              onClose();
+            }}
+            className={itemClass}
+          >
+            <Tag className="h-3.5 w-3.5 text-muted" />
+            <span>{t('context.tags')}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              onUploadVersion(menu.target.node as FileNode);
+              onClose();
+            }}
+            className={itemClass}
+          >
+            <History className="h-3.5 w-3.5 text-muted" />
+            <span>{t('context.uploadVersion')}</span>
+          </button>
           <button
             type="button"
             onClick={() => {

@@ -1,4 +1,8 @@
 import { InlineKeyboard, type Context } from 'grammy';
+import {
+  evaluateAutoSortRules,
+  resolveAutoSortTargetFolder,
+} from '../core/autoSort.js';
 import { getFolderPathString, type ManifestStore } from '../core/manifestStore.js';
 import {
   createShortToken,
@@ -155,12 +159,24 @@ export async function handleIncomingMediaUpload(
   };
 
   if (session.quickUploadEnabled) {
+    const manifest = await store.getManifest();
+    const resolvedFolderId = await resolveAutoSortTargetFolder(
+      manifest,
+      store,
+      {
+        name: pendingItem.name,
+        mimeType: pendingItem.mimeType,
+        size: pendingItem.size,
+        isEncrypted: false,
+      },
+      session.quickUploadFolderId
+    );
     await finalizePendingUpload(
       ctx,
       session,
       store,
       pendingItem,
-      session.quickUploadFolderId,
+      resolvedFolderId,
       false
     );
     return;
@@ -169,11 +185,30 @@ export async function handleIncomingMediaUpload(
   session.pendingUploads.set(pendingItem.id, pendingItem);
 
   const manifest = await store.getManifest();
+  const matchedRule = evaluateAutoSortRules(
+    {
+      name: pendingItem.name,
+      mimeType: pendingItem.mimeType,
+      size: pendingItem.size,
+      isEncrypted: false,
+    },
+    manifest.autoSortRules ?? []
+  );
   const currentFolder = session.currentFolderId
     ? manifest.folders.find((f) => f.id === session.currentFolderId && !f.trashed)
     : undefined;
 
   const kb = new InlineKeyboard();
+  if (matchedRule) {
+    const labelName =
+      (matchedRule.targetFolderId
+        ? manifest.folders.find((f) => f.id === matchedRule.targetFolderId)?.name
+        : matchedRule.targetFolderName) ?? matchedRule.name;
+    kb.text(
+      fmt(dict.upload.btnAutoSortMatch, { folder: labelName.slice(0, 22) }),
+      `up:as:${pendingItem.id}`
+    ).row();
+  }
   kb.text(dict.upload.btnSaveRoot, `up:root:${pendingItem.id}`);
 
   if (currentFolder) {
@@ -231,6 +266,25 @@ export async function handleUploadCallback(
   if (action === 'root') {
     session.pendingUploads.delete(pendingId);
     await finalizePendingUpload(ctx, session, store, item, null, true);
+    await ctx.answerCallbackQuery();
+    return true;
+  }
+
+  if (action === 'as') {
+    session.pendingUploads.delete(pendingId);
+    const manifest = await store.getManifest();
+    const targetId = await resolveAutoSortTargetFolder(
+      manifest,
+      store,
+      {
+        name: item.name,
+        mimeType: item.mimeType,
+        size: item.size,
+        isEncrypted: false,
+      },
+      null
+    );
+    await finalizePendingUpload(ctx, session, store, item, targetId, true);
     await ctx.answerCallbackQuery();
     return true;
   }

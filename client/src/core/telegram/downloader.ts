@@ -3,7 +3,7 @@ import { Api, errors } from 'telegram';
 import { useDriveStore } from '../../store/useDriveStore';
 import { useSettingsStore } from '../../store/useSettingsStore';
 import { useTransferStore } from '../../store/useTransferStore';
-import type { FileNode } from '../../types/drive';
+import type { FileNode, FileVersion } from '../../types/drive';
 import type { TransferTask } from '../../types/transfer';
 import { db } from '../db/indexedDb';
 import {
@@ -88,7 +88,7 @@ async function waitIfDownloadPaused(ctrl: DownloadController): Promise<void> {
   }
 }
 
-async function resolveTelegramMediaDescriptor(
+export async function resolveTelegramMediaDescriptor(
   fileNode: FileNode,
   forceRefresh = false
 ): Promise<ResolvedMediaDescriptor> {
@@ -426,6 +426,21 @@ async function runSequentialChunkDownload(
 
   await Promise.all(Array.from({ length: workers }, () => runWorker()));
   await flushReady();
+}
+
+export async function enqueueVersionDownload(
+  fileNode: FileNode,
+  version: FileVersion
+): Promise<void> {
+  const versionAsNode: FileNode = {
+    ...fileNode,
+    name: `${fileNode.name} (v_${new Date(version.createdAt).toISOString().slice(0, 10)})`,
+    messageId: version.messageId,
+    chatId: version.chatId,
+    size: version.size,
+    sha256: version.sha256,
+  };
+  await enqueueFileDownload(versionAsNode);
 }
 
 export async function enqueueFileDownload(fileNode: FileNode): Promise<void> {
